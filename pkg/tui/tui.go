@@ -593,10 +593,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 						a.selectedSuggestion = len(a.commandSuggestions) - 1
 						// Scroll to show the last item
 						maxVisible := 8
-						a.suggestionScrollOffset = len(a.commandSuggestions) - maxVisible
-						if a.suggestionScrollOffset < 0 {
-							a.suggestionScrollOffset = 0
-						}
+						a.suggestionScrollOffset = max(len(a.commandSuggestions) - maxVisible, 0)
 					} else {
 						// Auto-scroll to keep selection visible
 						if a.selectedSuggestion < a.suggestionScrollOffset {
@@ -972,10 +969,7 @@ func (a *App) View() tea.View {
 			}
 
 			// Calculate the visible window based on scroll offset
-			endIdx := a.suggestionScrollOffset + maxSuggestions
-			if endIdx > len(a.commandSuggestions) {
-				endIdx = len(a.commandSuggestions)
-			}
+			endIdx := min(a.suggestionScrollOffset + maxSuggestions, len(a.commandSuggestions))
 			visibleSuggestions := a.commandSuggestions[a.suggestionScrollOffset:endIdx]
 
 			for i, suggestion := range visibleSuggestions {
@@ -1070,13 +1064,13 @@ func (a *App) renderMainPage() string {
 	content.WriteString(a.mainMessage)
 
 	if a.state.SelectedContext != nil {
-		content.WriteString(fmt.Sprintf("\nConnected to %s", a.getContextString(*a.state.SelectedContext)))
+		fmt.Fprintf(&content, "\nConnected to %s", a.getContextString(*a.state.SelectedContext))
 	}
 	if a.heatmapMetric != "" {
-		content.WriteString(fmt.Sprintf("\nSet heatmap metric to %s", a.heatmapMetric))
+		fmt.Fprintf(&content, "\nSet heatmap metric to %s", a.heatmapMetric)
 	}
 	if a.categoryType != "" {
-		content.WriteString(fmt.Sprintf("\nSet flamegraph category to %s", a.categoryType))
+		fmt.Fprintf(&content, "\nSet flamegraph category to %s", a.categoryType)
 	}
 
 	content.WriteString("\n\n" + renderHint())
@@ -1335,7 +1329,7 @@ func (a *App) SetCategory(category string) {
 func (a *App) GetContextList() string {
 	var contextList strings.Builder
 	for _, ctx := range a.cfg.Contexts {
-		contextList.WriteString(fmt.Sprintf("  - %s\n", ctx.Name))
+		fmt.Fprintf(&contextList, "  - %s\n", ctx.Name)
 	}
 	return contextList.String()
 }

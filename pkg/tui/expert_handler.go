@@ -768,7 +768,7 @@ func (m *expertViewer) renderChat() string {
 			if msg.Skill != "" {
 				prefix = expertUserStyle.Render("You ") + expertSkillBadgeStyle.Render("[/"+msg.Skill+"]") + expertUserStyle.Render(": ")
 			}
-			b.WriteString(prefix + msg.Content + "\n\n")
+			fmt.Fprintf(&b, "%s%s\n\n", prefix, msg.Content)
 
 		case "tool":
 			icon := "[+]"
@@ -784,13 +784,13 @@ func (m *expertViewer) renderChat() string {
 			if msg.ToolQuery != "" {
 				formatted := sqlfmt.FormatAndHighlightSQL(msg.ToolQuery)
 				for _, line := range strings.Split(formatted, "\n") {
-					block.WriteString("\n     " + line)
+					fmt.Fprintf(&block, "\n     %s", line)
 				}
 			}
 			block.WriteString("\n")
 			if expanded {
 				if msg.ToolError != "" {
-					block.WriteString(expertErrorStyle.Render("     Error: "+msg.ToolError) + "\n")
+					fmt.Fprintf(&block, "%s\n", expertErrorStyle.Render("     Error: "+msg.ToolError))
 				} else if msg.ToolResult != "" {
 					block.WriteString(renderTSVTable(msg.ToolResult, m.width-7))
 				}
@@ -818,7 +818,7 @@ func (m *expertViewer) renderChat() string {
 				style = expertReasonFocusedStyle
 			}
 			var block strings.Builder
-			block.WriteString(style.Render(fmt.Sprintf("  %s Expert:", icon)) + modelInfo + "\n")
+			fmt.Fprintf(&block, "%s%s\n", style.Render(fmt.Sprintf("  %s Expert:", icon)), modelInfo)
 			if expanded {
 				block.WriteString(m.renderMarkdown(msg.Content))
 			} else {
@@ -826,7 +826,7 @@ func (m *expertViewer) renderChat() string {
 				if len(preview) > 80 {
 					preview = preview[:77] + "..."
 				}
-				block.WriteString(expertToolResultStyle.Render("     " + preview))
+				fmt.Fprintf(&block, "%s", expertToolResultStyle.Render("     "+preview))
 			}
 			if isFocused {
 				for _, line := range strings.Split(block.String(), "\n") {
@@ -846,10 +846,10 @@ func (m *expertViewer) renderChat() string {
 				if isFocused {
 					style = expertReasonFocusedStyle
 				}
-				block.WriteString(style.Render(fmt.Sprintf("  %s Reasoning (%d tokens)", icon, tokens)))
+				fmt.Fprintf(&block, "%s", style.Render(fmt.Sprintf("  %s Reasoning (%d tokens)", icon, tokens)))
 				block.WriteString("\n")
 				for _, line := range strings.Split(msg.Reasoning, "\n") {
-					block.WriteString(style.Render("  | "+line) + "\n")
+					fmt.Fprintf(&block, "%s\n", style.Render("  | "+line))
 				}
 			} else {
 				icon := "[+]"
@@ -861,7 +861,7 @@ func (m *expertViewer) renderChat() string {
 				if len(preview) > 80 {
 					preview = preview[:77] + "..."
 				}
-				block.WriteString(style.Render(fmt.Sprintf("  %s Reasoning (%d tokens) -- %s", icon, tokens, preview)))
+				fmt.Fprintf(&block, "%s", style.Render(fmt.Sprintf("  %s Reasoning (%d tokens) -- %s", icon, tokens, preview)))
 			}
 			if isFocused {
 				for _, line := range strings.Split(block.String(), "\n") {
