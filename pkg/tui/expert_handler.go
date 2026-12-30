@@ -38,7 +38,6 @@ type expertResponseMsg struct {
 	Content   string
 	Model     string
 	Reasoning string
-	Events    []expert.ChatEvent
 }
 
 // expertEventMsg delivers a single progressive event from the LLM chat.
@@ -81,7 +80,7 @@ type expertViewer struct {
 	streamBuffer strings.Builder
 	agentErr     error
 	skillsLoaded bool
-	cancelFunc   context.CancelFunc // cancel the in-flight LLM request
+	cancelFunc   context.CancelFunc      // cancel the in-flight LLM request
 	eventCh      <-chan expert.ChatEvent // progressive event channel
 
 	// Block navigation (reasoning, tool, assistant blocks)
@@ -91,8 +90,7 @@ type expertViewer struct {
 
 	// Config
 	cfg           config.ExpertConfig
-	chClient      interface{} // set later via App
-	initialPrompt string      // --prompt flag, sent after skills load
+	initialPrompt string // --prompt flag, sent after skills load
 	promptSent    bool
 
 	width  int
@@ -247,12 +245,12 @@ func newExpertViewer(width, height int, cfg config.ExpertConfig) expertViewer {
 	}
 
 	return expertViewer{
-		viewport:          vp,
-		input:             ti,
-		mdRenderer:        renderer,
-		cfg:               cfg,
-		width:             width,
-		height:            height,
+		viewport:      vp,
+		input:         ti,
+		mdRenderer:    renderer,
+		cfg:           cfg,
+		width:         width,
+		height:        height,
 		blockFocusIdx: -1,
 	}
 }
@@ -755,7 +753,6 @@ func (m *expertViewer) renderChat() string {
 		b.WriteString("\n\n")
 	}
 
-
 	// Messages
 	for i, msg := range m.messages {
 		if i == m.blockFocusIdx {
@@ -799,7 +796,7 @@ func (m *expertViewer) renderChat() string {
 			}
 			if isFocused {
 				for _, line := range strings.Split(block.String(), "\n") {
-					b.WriteString(expertFocusedBlockStyle.Width(m.width - 4).Render(line) + "\n")
+					b.WriteString(expertFocusedBlockStyle.Width(m.width-4).Render(line) + "\n")
 				}
 			} else {
 				b.WriteString(block.String())
@@ -832,7 +829,7 @@ func (m *expertViewer) renderChat() string {
 			}
 			if isFocused {
 				for _, line := range strings.Split(block.String(), "\n") {
-					b.WriteString(expertFocusedBlockStyle.Width(m.width - 4).Render(line) + "\n")
+					b.WriteString(expertFocusedBlockStyle.Width(m.width-4).Render(line) + "\n")
 				}
 			} else {
 				b.WriteString(block.String())
@@ -851,7 +848,7 @@ func (m *expertViewer) renderChat() string {
 				block.WriteString(style.Render(fmt.Sprintf("  %s Reasoning (%d tokens)", icon, tokens)))
 				block.WriteString("\n")
 				for _, line := range strings.Split(msg.Reasoning, "\n") {
-					block.WriteString(style.Render("  | " + line) + "\n")
+					block.WriteString(style.Render("  | "+line) + "\n")
 				}
 			} else {
 				icon := "[+]"
@@ -867,7 +864,7 @@ func (m *expertViewer) renderChat() string {
 			}
 			if isFocused {
 				for _, line := range strings.Split(block.String(), "\n") {
-					b.WriteString(expertFocusedBlockStyle.Width(m.width - 4).Render(line) + "\n")
+					b.WriteString(expertFocusedBlockStyle.Width(m.width-4).Render(line) + "\n")
 				}
 			} else {
 				b.WriteString(block.String())
@@ -879,7 +876,6 @@ func (m *expertViewer) renderChat() string {
 			b.WriteString(expertRetryStyle.Render("  > "+msg.Content) + "\n")
 		}
 	}
-
 
 	// Streaming buffer
 	if m.loading {
@@ -1128,7 +1124,7 @@ func (a *App) ShowExpert() tea.Cmd {
 	cfg.ExpertDefaults()
 	chClient := a.clickHouse
 
-	agent, err := expert.NewExpertAgent(cfg, nil, chClient)
+	agent, err := expert.NewExpertAgent(cfg, chClient)
 	if err != nil {
 		log.Warn().Err(err).Msg("Failed to create expert agent")
 		viewer.agentErr = fmt.Errorf("failed to create LLM agent (provider=%q, model=%q): %w\n\nSupported providers: openai, anthropic, openrouter, groq, ollama, azure_openai, google, mistral, cohere, deepseek, bedrock, lambda, lmstudio, vllm, aliyun\n\nCheck expert section in ~/.clickhouse-timeline/clickhouse-timeline.yml and ensure API key env var is exported (use 'export VAR=value', not just 'VAR=value')", cfg.Provider, cfg.Model, err)
@@ -1275,7 +1271,7 @@ func renderTSVTable(tsv string, maxWidth int) string {
 		// Fallback: plain text rendering
 		var b strings.Builder
 		for _, line := range lines {
-			b.WriteString(expertToolResultStyle.Render("     " + line) + "\n")
+			b.WriteString(expertToolResultStyle.Render("     "+line) + "\n")
 		}
 		return b.String()
 	}
@@ -1383,4 +1379,3 @@ func estimateReasoningTokens(text string) int {
 	}
 	return tokens
 }
-

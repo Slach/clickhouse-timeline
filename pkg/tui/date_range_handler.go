@@ -8,11 +8,11 @@ import (
 	"time"
 	_ "time/tzdata" // Import tzdata to embed timezone database
 
-	"github.com/Slach/clickhouse-timeline/pkg/timezone"
 	"charm.land/bubbles/v2/list"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/Slach/clickhouse-timeline/pkg/timezone"
 	"golang.org/x/text/message"
 )
 
@@ -70,8 +70,6 @@ type datePicker struct {
 	title       string
 	initialTime time.Time
 	isFrom      bool
-	width       int
-	height      int
 
 	// Calendar state
 	selectedYear  int
@@ -89,17 +87,15 @@ type datePicker struct {
 	timezoneInput     textinput.Model
 	selectedTimeZone  string
 	tzMatches         []string
-	tzDisplayText     string
 	showTzSuggestions bool
 
 	// UI state
 	mode           datePickerMode
 	buttonIndex    int // 0=Now, 1=Save, 2=Cancel
 	firstDayOfWeek time.Weekday
-	err            error
 }
 
-func newDatePicker(title string, initialTime time.Time, isFrom bool, width, height int) datePicker {
+func newDatePicker(title string, initialTime time.Time, isFrom bool) datePicker {
 	// Create time input
 	timeInput := textinput.New()
 	timeInput.Placeholder = "HH:MM:SS"
@@ -164,8 +160,6 @@ func newDatePicker(title string, initialTime time.Time, isFrom bool, width, heig
 		title:            title,
 		initialTime:      initialTime,
 		isFrom:           isFrom,
-		width:            width,
-		height:           height,
 		selectedYear:     initialTime.Year(),
 		selectedMonth:    initialTime.Month(),
 		selectedDay:      initialTime.Day(),
@@ -176,7 +170,6 @@ func newDatePicker(title string, initialTime time.Time, isFrom bool, width, heig
 		timeInput:        timeInput,
 		timezoneInput:    timezoneInput,
 		selectedTimeZone: selectedTimeZone,
-		tzDisplayText:    tzDisplayText,
 		mode:             modeCalendar,
 		firstDayOfWeek:   firstDayOfWeek,
 	}
@@ -575,9 +568,6 @@ func (m datePicker) renderButtons() string {
 
 // rangePicker is a bubbletea model for selecting time ranges
 type rangePicker struct {
-	width  int
-	height int
-
 	// Predefined range list
 	predefinedList list.Model
 
@@ -615,8 +605,6 @@ func newRangePicker(currentFrom, currentTo time.Time, width, height int) rangePi
 	customInput.SetWidth(40)
 
 	return rangePicker{
-		width:          width,
-		height:         height,
 		predefinedList: predefinedList,
 		customInput:    customInput,
 		mode:           0,
@@ -678,15 +666,8 @@ func (m rangePicker) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 
 			case 1: // Apply custom
-				expr := m.customInput.Value()
-				if expr != "" {
-					from, to, ok := applyCustomRange(expr)
-					if ok {
-						return m, func() tea.Msg {
-							return RangeSelectedMsg{FromTime: from, ToTime: to}
-						}
-					}
-					m.err = fmt.Errorf("invalid range expression")
+				if cmd := m.applyCustomRange(); cmd != nil {
+					return m, cmd
 				}
 
 			case 2: // Buttons
@@ -699,15 +680,8 @@ func (m rangePicker) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 						}
 					}
 				case 1: // Apply Custom
-					expr := m.customInput.Value()
-					if expr != "" {
-						from, to, ok := applyCustomRange(expr)
-						if ok {
-							return m, func() tea.Msg {
-								return RangeSelectedMsg{FromTime: from, ToTime: to}
-							}
-						}
-						m.err = fmt.Errorf("invalid range expression")
+					if cmd := m.applyCustomRange(); cmd != nil {
+						return m, cmd
 					}
 				case 2: // Cancel
 					return m, func() tea.Msg {
@@ -737,6 +711,21 @@ func (m rangePicker) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 
 	return m, nil
+}
+
+func (m *rangePicker) applyCustomRange() tea.Cmd {
+	expr := m.customInput.Value()
+	if expr == "" {
+		return nil
+	}
+	from, to, ok := applyCustomRange(expr)
+	if !ok {
+		m.err = fmt.Errorf("invalid range expression")
+		return nil
+	}
+	return func() tea.Msg {
+		return RangeSelectedMsg{FromTime: from, ToTime: to}
+	}
 }
 
 func (m rangePicker) View() tea.View {
@@ -944,13 +933,13 @@ func applyCustomRange(expr string) (time.Time, time.Time, bool) {
 // App methods for showing date and range pickers
 
 func (a *App) showFromDatePicker() {
-	picker := newDatePicker("From Date/Time", a.state.FromTime, true, a.width, a.height)
+	picker := newDatePicker("From Date/Time", a.state.FromTime, true)
 	a.datePickerHandler = picker
 	a.currentPage = pageDatePicker
 }
 
 func (a *App) showToDatePicker() {
-	picker := newDatePicker("To Date/Time", a.state.ToTime, false, a.width, a.height)
+	picker := newDatePicker("To Date/Time", a.state.ToTime, false)
 	a.datePickerHandler = picker
 	a.currentPage = pageDatePicker
 }

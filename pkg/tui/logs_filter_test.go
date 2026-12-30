@@ -1,11 +1,12 @@
 package tui
 
 import (
+	"slices"
 	"testing"
 )
 
-// TestBuildWhereClause tests the WHERE clause building function
-func TestBuildWhereClause(t *testing.T) {
+// TestBuildWhereFromTree tests the WHERE clause building function
+func TestBuildWhereFromTree(t *testing.T) {
 	tests := []struct {
 		name             string
 		filters          []LogFilter
@@ -61,7 +62,7 @@ func TestBuildWhereClause(t *testing.T) {
 				{Field: "level", Operator: "=", Value: "Error"},
 				{Field: "message", Operator: "LIKE", Value: "timeout"},
 			},
-			expectedClause:   "`level` = ? AND `message` LIKE ?",
+			expectedClause:   "(`level` = ? AND `message` LIKE ?)",
 			expectedArgsLen:  2,
 			expectedFirstArg: "Error",
 		},
@@ -70,7 +71,7 @@ func TestBuildWhereClause(t *testing.T) {
 			filters: []LogFilter{
 				{Field: "field`with`ticks", Operator: "=", Value: "value"},
 			},
-			expectedClause:   "`field``with``ticks` = ?",
+			expectedClause:   "`field\\`with\\`ticks` = ?",
 			expectedArgsLen:  1,
 			expectedFirstArg: "value",
 		},
@@ -81,7 +82,7 @@ func TestBuildWhereClause(t *testing.T) {
 				{Field: "status_code", Operator: "<", Value: "500"},
 				{Field: "path", Operator: "!=", Value: "/health"},
 			},
-			expectedClause:   "`status_code` >= ? AND `status_code` < ? AND `path` != ?",
+			expectedClause:   "(`status_code` >= ? AND `status_code` < ? AND `path` != ?)",
 			expectedArgsLen:  3,
 			expectedFirstArg: "400",
 		},
@@ -89,7 +90,14 @@ func TestBuildWhereClause(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			clause, args := buildWhereClause(tt.filters)
+			var root *FilterNode
+			if len(tt.filters) > 0 {
+				root = NewFilterGroup("AND")
+				for _, filter := range tt.filters {
+					root.AddChild(NewFilterCondition(filter.Field, filter.Operator, filter.Value))
+				}
+			}
+			clause, args := buildWhereFromTree(root)
 
 			if clause != tt.expectedClause {
 				t.Errorf("buildWhereClause() clause = %v, want %v", clause, tt.expectedClause)
@@ -113,10 +121,10 @@ func TestDropdownFilterOptions(t *testing.T) {
 	}
 
 	tests := []struct {
-		name           string
-		filter         string
-		expectedCount  int
-		expectedFirst  string
+		name          string
+		filter        string
+		expectedCount int
+		expectedFirst string
 	}{
 		{
 			name:          "empty filter returns all",
@@ -182,84 +190,7 @@ func TestDropdownSetValue(t *testing.T) {
 	}
 }
 
-// TestLogFilterValidation tests filter validation logic
-func TestLogFilterValidation(t *testing.T) {
-	tests := []struct {
-		name   string
-		field  string
-		op     string
-		value  string
-		valid  bool
-	}{
-		{
-			name:  "all fields present",
-			field: "level",
-			op:    "=",
-			value: "Error",
-			valid: true,
-		},
-		{
-			name:  "missing field",
-			field: "",
-			op:    "=",
-			value: "Error",
-			valid: false,
-		},
-		{
-			name:  "missing operator",
-			field: "level",
-			op:    "",
-			value: "Error",
-			valid: false,
-		},
-		{
-			name:  "missing value",
-			field: "level",
-			op:    "=",
-			value: "",
-			valid: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			// Simulate the validation logic from handleFilterFormKey
-			valid := tt.field != "" && tt.op != "" && tt.value != ""
-
-			if valid != tt.valid {
-				t.Errorf("filter validation = %v, want %v", valid, tt.valid)
-			}
-		})
-	}
-}
-
-// TestLogFilterRemoval tests filter removal logic
-func TestLogFilterRemoval(t *testing.T) {
-	filters := []LogFilter{
-		{Field: "level", Operator: "=", Value: "Error"},
-		{Field: "message", Operator: "LIKE", Value: "timeout"},
-		{Field: "thread_id", Operator: ">", Value: "100"},
-	}
-
-	// Remove middle filter (index 1)
-	removeIdx := 1
-	filters = append(filters[:removeIdx], filters[removeIdx+1:]...)
-
-	if len(filters) != 2 {
-		t.Errorf("after removal, length = %d, want 2", len(filters))
-	}
-
-	if filters[0].Field != "level" {
-		t.Errorf("first filter field = %s, want level", filters[0].Field)
-	}
-
-	if filters[1].Field != "thread_id" {
-		t.Errorf("second filter field = %s, want thread_id", filters[1].Field)
-	}
-}
-
-// TestBuildWhereClauseEscaping tests SQL injection prevention
-func TestBuildWhereClauseEscaping(t *testing.T) {
+func TestBuildWhereFromTreeEscaping(t *testing.T) {
 	tests := []struct {
 		name          string
 		field         string
@@ -273,22 +204,19 @@ func TestBuildWhereClauseEscaping(t *testing.T) {
 		{
 			name:          "field with backticks",
 			field:         "field`test",
-			expectedField: "`field``test`",
+			expectedField: "`field\\`test`",
 		},
 		{
 			name:          "field with multiple backticks",
 			field:         "a`b`c",
-			expectedField: "`a``b``c`",
+			expectedField: "`a\\`b\\`c`",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			filters := []LogFilter{
-				{Field: tt.field, Operator: "=", Value: "test"},
-			}
-
-			clause, _ := buildWhereClause(filters)
+			condition := NewFilterCondition(tt.field, "=", "test")
+			clause, _ := buildWhereFromTree(condition)
 
 			if clause != tt.expectedField+" = ?" {
 				t.Errorf("buildWhereClause() clause = %v, want %v = ?", clause, tt.expectedField)
@@ -391,63 +319,6 @@ func TestFilterNodeAddChild(t *testing.T) {
 	}
 }
 
-// TestPathEqual tests path comparison function
-func TestPathEqual(t *testing.T) {
-	tests := []struct {
-		name     string
-		pathA    []int
-		pathB    []int
-		expected bool
-	}{
-		{
-			name:     "empty paths equal",
-			pathA:    []int{},
-			pathB:    []int{},
-			expected: true,
-		},
-		{
-			name:     "single element equal",
-			pathA:    []int{0},
-			pathB:    []int{0},
-			expected: true,
-		},
-		{
-			name:     "multiple elements equal",
-			pathA:    []int{0, 1, 2},
-			pathB:    []int{0, 1, 2},
-			expected: true,
-		},
-		{
-			name:     "different length",
-			pathA:    []int{0, 1},
-			pathB:    []int{0, 1, 2},
-			expected: false,
-		},
-		{
-			name:     "different values",
-			pathA:    []int{0, 1},
-			pathB:    []int{0, 2},
-			expected: false,
-		},
-		{
-			name:     "nil vs empty",
-			pathA:    nil,
-			pathB:    []int{},
-			expected: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := pathEqual(tt.pathA, tt.pathB)
-			if result != tt.expected {
-				t.Errorf("pathEqual(%v, %v) = %v, want %v", tt.pathA, tt.pathB, result, tt.expected)
-			}
-		})
-	}
-}
-
-// TestGetParentPath tests parent path computation
 func TestGetParentPath(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -474,7 +345,7 @@ func TestGetParentPath(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			result := getParentPath(tt.path)
-			if !pathEqual(result, tt.expected) {
+			if !slices.Equal(result, tt.expected) {
 				t.Errorf("getParentPath(%v) = %v, want %v", tt.path, result, tt.expected)
 			}
 		})
@@ -532,7 +403,7 @@ func TestFlattenTree(t *testing.T) {
 		if i >= len(flat) {
 			break
 		}
-		if !pathEqual(flat[i].Path, expected) {
+		if !slices.Equal(flat[i].Path, expected) {
 			t.Errorf("flattenTree()[%d].Path = %v, want %v", i, flat[i].Path, expected)
 		}
 	}

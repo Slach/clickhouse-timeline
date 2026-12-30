@@ -12,11 +12,11 @@ import (
 // based on CLI flags and config file settings
 func TestMouseSupportConfiguration(t *testing.T) {
 	testCases := []struct {
-		name              string
-		configUsingMouse  bool
-		cliDisableMouse   bool
-		expectedUseMouse  bool
-		description       string
+		name             string
+		configUsingMouse bool
+		cliDisableMouse  bool
+		expectedUseMouse bool
+		description      string
 	}{
 		{
 			name:             "default_mouse_enabled",

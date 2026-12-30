@@ -3,8 +3,8 @@ package tui
 import (
 	"fmt"
 
-	"github.com/Slach/clickhouse-timeline/pkg/tui/widgets"
 	tea "charm.land/bubbletea/v2"
+	"github.com/Slach/clickhouse-timeline/pkg/tui/widgets"
 )
 
 // ClusterSelectedMsg is sent when a cluster is selected

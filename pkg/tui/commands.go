@@ -97,7 +97,7 @@ const helpText = `ClickHouse Timeline Commands:
  :profile_events  - Show profile events
  :cluster         - Select cluster for queries
  :scale           - Set scale type for heatmap (linear, log2, log10)
- :logs            - Show any table logs (text_log, query_log, query_thread_log)
+ :logs            - Explore any ClickHouse table
  :metric_log              - Show system.metric_log metrics
  :asynchronous_metric_log - Show system.asynchronous_metric_log metrics
  :memory          - Show Memory usage (grouped by host)

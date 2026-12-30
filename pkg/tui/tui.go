@@ -113,19 +113,14 @@ type App struct {
 
 	// Legacy fields for compatibility during migration
 	// These will be removed as we migrate handlers
-	cluster             string
-	categoryType        CategoryType
-	heatmapMetric       HeatmapMetric
-	scaleType           ScaleType
-	categoryValue       string
-	flamegraphTimeStamp time.Time
-	lastLogsConfig      *LogConfig // Remember last logs configuration
+	cluster        string
+	categoryType   CategoryType
+	heatmapMetric  HeatmapMetric
+	scaleType      ScaleType
+	lastLogsConfig *LogConfig // Remember last logs configuration
 
 	// Compatibility accessors for old handlers (to be removed during migration)
 	clickHouse      *client.Client
-	selectedContext *config.Context
-	fromTime        time.Time
-	toTime          time.Time
 	initialFromTime time.Time
 	initialToTime   time.Time
 	CLI             *types.CLI
@@ -159,9 +154,6 @@ func NewApp(cfg *config.Config, version string) *App {
 		scaleType:     ScaleLinear,
 		//  Sync legacy fields with state
 		clickHouse:      state.ClickHouse,
-		selectedContext: state.SelectedContext,
-		fromTime:        state.FromTime,
-		toTime:          state.ToTime,
 		initialFromTime: state.InitialFromTime,
 		initialToTime:   state.InitialToTime,
 		CLI:             state.CLI,
@@ -297,7 +289,6 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.state.SelectedContext = &msg.Context
 			a.state.CHVersion = msg.Version
 			a.clickHouse = msg.Client
-			a.selectedContext = &msg.Context
 			a.SwitchToMainPage(fmt.Sprintf("Connected to %s:%d : version %s",
 				msg.Context.Host, msg.Context.Port, msg.Version))
 
@@ -319,11 +310,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		if msg.IsFrom {
 			a.state.FromTime = msg.Time
-			a.fromTime = msg.Time
 			a.SwitchToMainPage(fmt.Sprintf("From time set to: %s", msg.Time.Format(time.RFC3339)))
 		} else {
 			a.state.ToTime = msg.Time
-			a.toTime = msg.Time
 			a.SwitchToMainPage(fmt.Sprintf("To time set to: %s", msg.Time.Format(time.RFC3339)))
 		}
 		return a, nil
@@ -337,8 +326,6 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		a.state.FromTime = msg.FromTime
 		a.state.ToTime = msg.ToTime
-		a.fromTime = msg.FromTime
-		a.toTime = msg.ToTime
 		a.SwitchToMainPage(fmt.Sprintf("Time range set:\nFrom: %s\nTo: %s",
 			msg.FromTime.Format("2006-01-02 15:04:05 -07:00"),
 			msg.ToTime.Format("2006-01-02 15:04:05 -07:00")))
@@ -426,12 +413,6 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case ExpertSkillsLoadedMsg:
 		if a.currentPage == pageExpert && a.expertHandler != nil {
-			// Update agent with loaded skills
-			if msg.Err == nil {
-				if ev, ok := a.expertHandler.(*expertViewer); ok && ev.agent != nil {
-					ev.agent.SetSkills(msg.Skills)
-				}
-			}
 			a.expertHandler, cmd = a.expertHandler.Update(msg)
 			cmds = append(cmds, cmd)
 		}
@@ -520,8 +501,6 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "zoom_in":
 			a.state.FromTime = msg.FromTime
 			a.state.ToTime = msg.ToTime
-			a.fromTime = msg.FromTime
-			a.toTime = msg.ToTime
 			return a, a.ShowHeatmap()
 		case "zoom_out":
 			currentRange := a.state.ToTime.Sub(a.state.FromTime)
@@ -541,14 +520,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 			a.state.FromTime = newFrom
 			a.state.ToTime = newTo
-			a.fromTime = newFrom
-			a.toTime = newTo
 			return a, a.ShowHeatmap()
 		case "reset_zoom":
 			a.state.FromTime = a.initialFromTime
 			a.state.ToTime = a.initialToTime
-			a.fromTime = a.initialFromTime
-			a.toTime = a.initialToTime
 			return a, a.ShowHeatmap()
 		}
 		return a, nil
@@ -667,8 +642,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if _, ok := a.logsHandler.(*logsConfigForm); ok {
 					break // config form has text inputs
 				}
-				if lv, ok := a.logsHandler.(*logsViewer); ok && lv.IsTableFiltering() {
-					break
+				if lv, ok := a.logsHandler.(*logsViewer); ok {
+					if lv.IsTableFiltering() || lv.showDetails || lv.showFilterForm || lv.showZoomMenu {
+						break
+					}
 				}
 			}
 			if a.currentPage == pageMain {
@@ -1096,7 +1073,7 @@ func (a *App) renderMainPage() string {
 		content.WriteString(fmt.Sprintf("\nSet heatmap metric to %s", a.heatmapMetric))
 	}
 	if a.categoryType != "" {
-		content.WriteString(fmt.Sprintf("\nSet flamegraph category to %s", a.categoryValue))
+		content.WriteString(fmt.Sprintf("\nSet flamegraph category to %s", a.categoryType))
 	}
 
 	content.WriteString("\n\n" + renderHint())
@@ -1122,7 +1099,7 @@ func (a *App) executeCommand(commandName string) tea.Cmd {
 			a.SwitchToMainPage("Error: Please connect to a ClickHouse instance first using :connect command")
 			return nil
 		}
-		if a.cluster == "" {
+		if a.cluster == "" && commandName != CmdLogs {
 			a.SwitchToMainPage("Error: Please select a cluster first using :cluster command")
 			return nil
 		}
@@ -1169,10 +1146,10 @@ func (a *App) executeCommand(commandName string) tea.Cmd {
 		a.ShowFlamegraphForm()
 
 	case CmdExplain:
-		return a.ShowExplain(a.categoryType, a.categoryValue, a.state.FromTime, a.state.ToTime, a.cluster)
+		return a.ShowExplain(a.categoryType, "", a.state.FromTime, a.state.ToTime, a.cluster)
 
 	case CmdProfileEvents:
-		return a.ShowProfileEvents(a.categoryType, a.categoryValue, a.state.FromTime, a.state.ToTime, a.cluster)
+		return a.ShowProfileEvents(a.categoryType, "", a.state.FromTime, a.state.ToTime, a.cluster)
 
 	case CmdMetricLog:
 		return a.ShowMetricLog(a.state.FromTime, a.state.ToTime, a.cluster)

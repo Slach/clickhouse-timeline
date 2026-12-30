@@ -152,56 +152,6 @@ func TestTimelineSparklineMaxRows(t *testing.T) {
 	}
 }
 
-// TestFetchTimeSeriesDataLogic tests the time-series data processing logic
-func TestFetchTimeSeriesDataLogic(t *testing.T) {
-	// Test bucket calculation
-	testCases := []struct {
-		name             string
-		timeRangeSeconds float64
-		buckets          int
-		expectedInterval int
-	}{
-		{
-			name:             "1_hour_range",
-			timeRangeSeconds: 3600,
-			buckets:          120,
-			expectedInterval: 30, // 3600 / 120 = 30 seconds
-		},
-		{
-			name:             "24_hour_range",
-			timeRangeSeconds: 86400,
-			buckets:          120,
-			expectedInterval: 720, // 86400 / 120 = 720 seconds
-		},
-		{
-			name:             "5_minute_range",
-			timeRangeSeconds: 300,
-			buckets:          120,
-			expectedInterval: 3, // 300 / 120 = 2.5, ceil to 3
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			// Simulate interval calculation
-			intervalSeconds := int(tc.timeRangeSeconds / float64(tc.buckets))
-			if intervalSeconds < 1 {
-				intervalSeconds = 1
-			}
-
-			// Allow small rounding difference
-			diff := tc.expectedInterval - intervalSeconds
-			if diff < 0 {
-				diff = -diff
-			}
-			if diff > 1 {
-				t.Errorf("Expected interval ~%d seconds, got %d seconds",
-					tc.expectedInterval, intervalSeconds)
-			}
-		})
-	}
-}
-
 // Helper function
 func contains(str string, substr string) bool {
 	return len(str) > 0 && len(substr) > 0 &&

@@ -11,9 +11,6 @@ import (
 type QueryView struct {
 	viewport viewport.Model
 	title    string
-	content  string
-	width    int
-	height   int
 }
 
 // NewQueryView creates a new query view
@@ -26,15 +23,11 @@ func NewQueryView(title string, width, height int) *QueryView {
 	return &QueryView{
 		viewport: vp,
 		title:    title,
-		width:    width,
-		height:   height,
 	}
 }
 
 // SetSize updates the dimensions
 func (m *QueryView) SetSize(width, height int) {
-	m.width = width
-	m.height = height
 	m.viewport.SetWidth(width)
 	m.viewport.SetHeight(height - 3)
 }
@@ -42,7 +35,6 @@ func (m *QueryView) SetSize(width, height int) {
 // SetSQL sets the SQL query to display with syntax highlighting
 func (m *QueryView) SetSQL(sql string) {
 	content := sqlfmt.FormatAndHighlightSQL(sql)
-	m.content = content
 	m.viewport.SetContent(content)
 }
 

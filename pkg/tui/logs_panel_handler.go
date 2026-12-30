@@ -3,8 +3,7 @@ package tui
 import (
 	"fmt"
 	"image/color"
-	"math"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,10 +18,10 @@ import (
 
 // LogEntry represents a single log entry
 type LogEntry struct {
-	Time      time.Time
-	Message   string
-	Level     string
-	AllFields map[string]interface{}
+	Time    time.Time
+	Message string
+	Level   string
+	Values  map[string]interface{} // Every column, including optional log fields.
 }
 
 // LogFilter represents a filter condition (kept for buildFilterCondition compatibility)
@@ -386,8 +385,6 @@ type logsConfigForm struct {
 
 	// UI state
 	focusIndex    int // 0-7 for fields, 8=Show Logs, 9=Cancel
-	width         int
-	height        int
 	loading       bool
 	loadingWhat   string
 	err           error
@@ -395,7 +392,7 @@ type logsConfigForm struct {
 	restoringData bool // True when restoring from saved config (don't autoload cascades)
 }
 
-func newLogsConfigForm(app *App, width, height int, lastConfig *LogConfig) *logsConfigForm {
+func newLogsConfigForm(app *App, lastConfig *LogConfig) *logsConfigForm {
 	windowInput := textinput.New()
 	windowInput.Placeholder = "1000"
 	windowInput.SetValue("1000")
@@ -405,14 +402,12 @@ func newLogsConfigForm(app *App, width, height int, lastConfig *LogConfig) *logs
 		app:            app,
 		dbDropdown:     newDropdown("Database", 30, true),
 		tableDropdown:  newDropdown("Table", 30, true),
-		msgDropdown:    newDropdown("Message Field", 30, true),
-		timeDropdown:   newDropdown("Time Field", 30, true),
+		msgDropdown:    newDropdown("Message Field (optional)", 30, false),
+		timeDropdown:   newDropdown("Time Field (optional)", 30, false),
 		timeMsDropdown: newDropdown("TimeMs Field", 30, false),
 		dateDropdown:   newDropdown("Date Field", 30, false),
 		levelDropdown:  newDropdown("Level Field", 30, false),
 		windowInput:    windowInput,
-		width:          width,
-		height:         height,
 		loading:        true,
 		loadingWhat:    "databases",
 		config: LogConfig{
@@ -440,6 +435,11 @@ func newLogsConfigForm(app *App, width, height int, lastConfig *LogConfig) *logs
 	// Apply CLI parameters if available (CLI params override saved config)
 	if app.state.CLI != nil {
 		params := app.state.CLI.LogsParams
+		if params.Database != "" && params.Database != form.config.Database {
+			form.clearSelectedTable()
+		} else if params.Table != "" && params.Table != form.config.Table {
+			form.clearSelectedFields()
+		}
 		if params.Database != "" {
 			form.config.Database = params.Database
 			form.dbDropdown.SetValue(params.Database)
@@ -474,8 +474,7 @@ func newLogsConfigForm(app *App, width, height int, lastConfig *LogConfig) *logs
 		}
 
 		// Check if we can auto-submit
-		if params.Database != "" && params.Table != "" &&
-			params.Message != "" && params.Time != "" {
+		if params.Database != "" && params.Table != "" {
 			form.autoSubmit = true
 		}
 	}
@@ -496,8 +495,6 @@ func (m *logsConfigForm) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		m.width = msg.Width
-		m.height = msg.Height
 
 	case DatabasesLoadedMsg:
 		m.loading = false
@@ -578,127 +575,6 @@ func (m *logsConfigForm) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.dateFields = msg.DateFields
 		m.textFields = msg.TextFields
 
-		// Smart field type detection for new configurations
-		// Only auto-select if user hasn't already configured these fields
-		if m.config.MessageField == "" && !m.restoringData {
-			// Preferred field names for message (in priority order)
-			preferredMessageNames := []string{"message", "text", "query", "log_message", "msg"}
-
-			// First try to find a preferred field name with String type
-			for _, prefName := range preferredMessageNames {
-				for _, field := range m.textFields {
-					if strings.EqualFold(field, prefName) {
-						if fieldType, ok := msg.FieldTypes[field]; ok {
-							if strings.Contains(fieldType, "String") {
-								m.config.MessageField = field
-								log.Debug().
-									Str("field", field).
-									Str("type", fieldType).
-									Msg("Auto-selected message field based on preferred name and String type")
-								goto messageSelected
-							}
-						}
-					}
-				}
-			}
-
-			// Fallback: Find first String type field for message
-			for _, field := range m.textFields {
-				if fieldType, ok := msg.FieldTypes[field]; ok {
-					if strings.Contains(fieldType, "String") {
-						m.config.MessageField = field
-						log.Debug().
-							Str("field", field).
-							Str("type", fieldType).
-							Msg("Auto-selected message field based on String type (fallback)")
-						break
-					}
-				}
-			}
-		messageSelected:
-		}
-
-		// Auto-select time field if not set
-		if m.config.TimeField == "" && !m.restoringData {
-			// Preferred field names for time (in priority order)
-			preferredTimeNames := []string{"event_time", "time", "timestamp", "event_date_time", "log_time"}
-
-			// First try to find a preferred field name with DateTime type
-			for _, prefName := range preferredTimeNames {
-				for _, field := range m.timeFields {
-					if strings.EqualFold(field, prefName) {
-						m.config.TimeField = field
-						log.Debug().
-							Str("field", field).
-							Msg("Auto-selected time field based on preferred name")
-						goto timeSelected
-					}
-				}
-			}
-
-			// Fallback: Use first DateTime field
-			if len(m.timeFields) > 0 {
-				m.config.TimeField = m.timeFields[0]
-				log.Debug().
-					Str("field", m.timeFields[0]).
-					Msg("Auto-selected time field (first DateTime field)")
-			}
-		timeSelected:
-		}
-
-		if m.config.LevelField == "" && !m.restoringData {
-			// Preferred field names for level (in priority order)
-			preferredLevelNames := []string{"level", "severity", "log_level", "priority"}
-			foundEnum := false // Declare before any goto
-
-			// First try to find a preferred field name with Enum or String type
-			for _, prefName := range preferredLevelNames {
-				for _, field := range m.textFields {
-					if strings.EqualFold(field, prefName) {
-						m.config.LevelField = field
-						if fieldType, ok := msg.FieldTypes[field]; ok {
-							log.Debug().
-								Str("field", field).
-								Str("type", fieldType).
-								Msg("Auto-selected level field based on preferred name")
-						}
-						goto levelSelected
-					}
-				}
-			}
-
-			// Fallback: Find first Enum type field for level
-			for _, field := range m.textFields {
-				if fieldType, ok := msg.FieldTypes[field]; ok {
-					if strings.Contains(fieldType, "Enum") {
-						m.config.LevelField = field
-						foundEnum = true
-						log.Debug().
-							Str("field", field).
-							Str("type", fieldType).
-							Msg("Auto-selected level field based on Enum type")
-						break
-					}
-				}
-			}
-			// Fallback to String type if no Enum found
-			if !foundEnum {
-				for _, field := range m.textFields {
-					if fieldType, ok := msg.FieldTypes[field]; ok {
-						if strings.Contains(fieldType, "String") {
-							m.config.LevelField = field
-							log.Debug().
-								Str("field", field).
-								Str("type", fieldType).
-								Msg("Auto-selected level field based on String type (fallback)")
-							break
-						}
-					}
-				}
-			}
-		levelSelected:
-		}
-
 		// Restore field values BEFORE setting options
 		if m.config.MessageField != "" {
 			m.msgDropdown.value = m.config.MessageField
@@ -722,8 +598,8 @@ func (m *logsConfigForm) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 		// Now set options - this will update selected indices
-		m.msgDropdown.SetOptions(m.textFields)
-		m.timeDropdown.SetOptions(m.timeFields)
+		m.msgDropdown.SetOptions(append([]string{""}, m.textFields...))
+		m.timeDropdown.SetOptions(append([]string{""}, m.timeFields...))
 
 		timeMsOpts := append([]string{""}, m.timeMsFields...)
 		m.timeMsDropdown.SetOptions(timeMsOpts)
@@ -746,6 +622,7 @@ func (m *logsConfigForm) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyPressMsg:
+		m.err = nil
 		// Check for Esc first, before dropdown processes it
 		if msg.String() == "esc" {
 			// Check if any dropdown has options showing
@@ -832,6 +709,7 @@ func (m *logsConfigForm) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		if m.dbDropdown.value != m.config.Database {
 			m.config.Database = m.dbDropdown.value
+			m.clearSelectedTable()
 			if !m.dbDropdown.showOptions {
 				// User explicitly changed selection - clear restoration flag
 				m.restoringData = false
@@ -871,6 +749,7 @@ func (m *logsConfigForm) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		if m.tableDropdown.value != m.config.Table {
 			m.config.Table = m.tableDropdown.value
+			m.clearSelectedFields()
 			if !m.tableDropdown.showOptions {
 				// User explicitly changed selection - clear restoration flag
 				m.restoringData = false
@@ -1106,6 +985,7 @@ func (m *logsConfigForm) checkCascadingLoads(oldFocusIndex int) tea.Cmd {
 	// Check if we just left the database dropdown (index 0)
 	if oldFocusIndex == 0 && m.dbDropdown.value != m.config.Database {
 		m.config.Database = m.dbDropdown.value
+		m.clearSelectedTable()
 		// User changed database via tab - clear restoration flag and load tables
 		m.restoringData = false
 		m.loading = true
@@ -1116,6 +996,7 @@ func (m *logsConfigForm) checkCascadingLoads(oldFocusIndex int) tea.Cmd {
 	// Check if we just left the table dropdown (index 1)
 	if oldFocusIndex == 1 && m.tableDropdown.value != m.config.Table {
 		m.config.Table = m.tableDropdown.value
+		m.clearSelectedFields()
 		// User changed table via tab - clear restoration flag and load columns
 		m.restoringData = false
 		m.loading = true
@@ -1124,6 +1005,29 @@ func (m *logsConfigForm) checkCascadingLoads(oldFocusIndex int) tea.Cmd {
 	}
 
 	return nil
+}
+
+func (m *logsConfigForm) clearSelectedTable() {
+	m.config.Table = ""
+	m.tableDropdown.SetValue("")
+	m.clearSelectedFields()
+}
+
+func (m *logsConfigForm) clearSelectedFields() {
+	m.config.MessageField = ""
+	m.config.TimeField = ""
+	m.config.TimeMsField = ""
+	m.config.DateField = ""
+	m.config.LevelField = ""
+	m.config.AllFields = nil
+	m.config.SortField = ""
+	m.config.SortDesc = false
+	m.allFields = nil
+	m.msgDropdown.SetValue("")
+	m.timeDropdown.SetValue("")
+	m.timeMsDropdown.SetValue("")
+	m.dateDropdown.SetValue("")
+	m.levelDropdown.SetValue("")
 }
 
 func (m *logsConfigForm) saveCurrentConfig() {
@@ -1155,15 +1059,9 @@ func (m *logsConfigForm) saveCurrentConfig() {
 }
 
 func (m *logsConfigForm) View() tea.View {
-	if m.err != nil {
-		return tea.NewView(lipgloss.NewStyle().
-			Foreground(lipgloss.Color("9")).
-			Render(fmt.Sprintf("Error: %v\n\nPress ESC to return", m.err)))
-	}
-
 	// Title with optional loading indicator
 	titleStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("6"))
-	titleText := "Log Explorer Configuration"
+	titleText := "ClickHouse Table Explorer"
 	if m.loading {
 		loadingStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("11"))
 		titleText += " " + loadingStyle.Render(fmt.Sprintf("(loading %s...)", m.loadingWhat))
@@ -1212,9 +1110,9 @@ func (m *logsConfigForm) View() tea.View {
 
 	var showLogsBtn, cancelBtn string
 	if m.focusIndex == 8 {
-		showLogsBtn = buttonStyle.Render("Show Logs")
+		showLogsBtn = buttonStyle.Render("Open Table")
 	} else {
-		showLogsBtn = buttonStyleInactive.Render("Show Logs")
+		showLogsBtn = buttonStyleInactive.Render("Open Table")
 	}
 
 	if m.focusIndex == 9 {
@@ -1238,6 +1136,11 @@ func (m *logsConfigForm) View() tea.View {
 		"",
 		help,
 	)
+	if m.err != nil {
+		content = lipgloss.JoinVertical(lipgloss.Left, title,
+			lipgloss.NewStyle().Foreground(lipgloss.Color("9")).Render(m.err.Error()),
+			form, buttons, help)
+	}
 
 	return tea.NewView(content)
 }
@@ -1260,9 +1163,8 @@ func (m *logsConfigForm) submit() tea.Cmd {
 		Msg("Submitting logs config")
 
 	// Validate required fields
-	if m.config.Database == "" || m.config.Table == "" ||
-		m.config.MessageField == "" || m.config.TimeField == "" {
-		m.err = fmt.Errorf("database, table, message field and time field are required")
+	if m.config.Database == "" || m.config.Table == "" {
+		m.err = fmt.Errorf("database and table are required")
 		return nil
 	}
 
@@ -1310,6 +1212,9 @@ func (m *logsConfigForm) loadDatabases() tea.Cmd {
 			}
 			databases = append(databases, db)
 		}
+		if err := rows.Err(); err != nil {
+			return DatabasesLoadedMsg{Err: err}
+		}
 
 		return DatabasesLoadedMsg{Databases: databases}
 	}
@@ -1321,7 +1226,7 @@ func (m *logsConfigForm) loadTables() tea.Cmd {
 			return TablesLoadedMsg{Err: fmt.Errorf("not connected to ClickHouse")}
 		}
 
-		query := fmt.Sprintf("SHOW TABLES FROM `%s`", m.config.Database)
+		query := fmt.Sprintf("SHOW TABLES FROM %s", quoteCHIdentifier(m.config.Database))
 		rows, err := m.app.state.ClickHouse.Query(query)
 		if err != nil {
 			return TablesLoadedMsg{Err: err}
@@ -1341,6 +1246,9 @@ func (m *logsConfigForm) loadTables() tea.Cmd {
 			}
 			tables = append(tables, tbl)
 		}
+		if err := rows.Err(); err != nil {
+			return TablesLoadedMsg{Err: err}
+		}
 
 		return TablesLoadedMsg{Tables: tables}
 	}
@@ -1352,11 +1260,8 @@ func (m *logsConfigForm) loadColumns() tea.Cmd {
 			return ColumnsLoadedMsg{Err: fmt.Errorf("not connected to ClickHouse")}
 		}
 
-		query := fmt.Sprintf(
-			"SELECT name, type FROM system.columns WHERE database='%s' AND table='%s' ORDER BY name",
-			m.config.Database, m.config.Table,
-		)
-		rows, err := m.app.state.ClickHouse.Query(query)
+		query := "SELECT name, type FROM system.columns WHERE database = ? AND table = ? ORDER BY position"
+		rows, err := m.app.state.ClickHouse.Query(query, m.config.Database, m.config.Table)
 		if err != nil {
 			return ColumnsLoadedMsg{Err: err}
 		}
@@ -1394,6 +1299,9 @@ func (m *logsConfigForm) loadColumns() tea.Cmd {
 				!strings.Contains(fieldType, "Map") {
 				textFields = append(textFields, fieldName)
 			}
+		}
+		if err := rows.Err(); err != nil {
+			return ColumnsLoadedMsg{Err: err}
 		}
 
 		return ColumnsLoadedMsg{
@@ -1443,6 +1351,8 @@ type LogConfig struct {
 	LevelField   string
 	WindowSize   int
 	AllFields    []string // All fields available in the table (for filtering)
+	SortField    string
+	SortDesc     bool
 }
 
 // handleLogsCommand shows the logs configuration form
@@ -1453,7 +1363,7 @@ func (a *App) handleLogsCommand() tea.Cmd {
 	}
 
 	// Show configuration form with last used config if available
-	form := newLogsConfigForm(a, a.width, a.height, a.lastLogsConfig)
+	form := newLogsConfigForm(a, a.lastLogsConfig)
 	a.logsHandler = form
 	a.currentPage = pageLogs
 
@@ -1463,6 +1373,7 @@ func (a *App) handleLogsCommand() tea.Cmd {
 // LogsDataMsg is sent when log data is loaded
 type LogsDataMsg struct {
 	Entries         []LogEntry
+	Columns         []string
 	FirstEntryTime  time.Time
 	LastEntryTime   time.Time
 	TotalRows       int
@@ -1490,8 +1401,10 @@ type logsViewer struct {
 	config                 LogConfig
 	table                  widgets.FilteredTable
 	entries                []LogEntry
-	firstEntryTime         time.Time
-	lastEntryTime          time.Time
+	columns                []string
+	firstColumn            int
+	selectedColumn         int
+	visibleColumnCount     int
 	totalRows              int
 	levelCounts            map[string]int
 	levelTimeSeries        map[string][]float64 // Time-bucketed counts per level for sparkline
@@ -1505,8 +1418,8 @@ type logsViewer struct {
 	measuredWidgetOverhead int // Measured overhead: actual rendered lines - allocated height
 	showDetails            bool
 	selectedEntry          LogEntry
-	detailsSelectedIdx     int      // Selected field index in details view (-1 = none, 0-2 = fixed fields, 3+ = AllFields)
-	detailsFieldNames      []string // Cached sorted field names for details view
+	detailsSelectedIdx     int      // Selected column in the details view.
+	detailsFieldNames      []string // Column names in schema order.
 	offset                 int      // Current offset for pagination
 	app                    *App     // Reference to app for triggering data loads
 
@@ -1543,6 +1456,9 @@ type logsViewer struct {
 }
 
 func newLogsViewer(config LogConfig, width, height int) logsViewer {
+	if config.WindowSize <= 0 {
+		config.WindowSize = 1000
+	}
 	// Calculate column widths to use 100% screen width
 	// Time: 23 chars for "2006-01-02 15:04:05.000"
 	// Message: rest of available width (no separate Level column)
@@ -1610,8 +1526,8 @@ func newLogsViewer(config LogConfig, width, height int) logsViewer {
 		width:                  width,
 		height:                 height,
 		tableHeight:            initialTableHeight,
-		measuredWidgetOverhead: 2,    // Initial guess, will be measured after first render
-		overviewMode:           true, // Show overview by default
+		measuredWidgetOverhead: 2, // Initial guess, will be measured after first render
+		overviewMode:           config.TimeField != "" && config.LevelField != "",
 		showFilterForm:         false,
 		rootFilter:             rootFilter,
 		selectedPath:           []int{}, // Root is selected by default
@@ -1628,17 +1544,84 @@ func (m *logsViewer) Init() tea.Cmd {
 	return nil
 }
 
-// pathEqual compares two paths for equality
-func pathEqual(a, b []int) bool {
-	if len(a) != len(b) {
-		return false
+// refreshTableColumns keeps the selected ClickHouse column visible in the terminal.
+func (m *logsViewer) refreshTableColumns() {
+	if len(m.columns) == 0 {
+		return
 	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
+	m.selectedColumn = max(0, min(m.selectedColumn, len(m.columns)-1))
+	m.firstColumn = max(0, min(m.firstColumn, m.selectedColumn))
+	available := max(5, m.tableDisplayWidth()-4)
+	for {
+		used, count := 0, 0
+		for i := m.firstColumn; i < len(m.columns); i++ {
+			width := min(24, max(12, len(m.columns[i])+2))
+			if count > 0 && used+width > available {
+				break
+			}
+			used += width
+			count++
+		}
+		if m.selectedColumn < m.firstColumn+count || m.firstColumn == m.selectedColumn {
+			break
+		}
+		m.firstColumn++
+	}
+	var headers []string
+	var widths []int
+	used := 0
+	for i := m.firstColumn; i < len(m.columns); i++ {
+		width := min(24, max(12, len(m.columns[i])+2))
+		if len(headers) > 0 && used+width > available {
+			break
+		}
+		width = min(width, available-used)
+		headers = append(headers, m.columns[i])
+		widths = append(widths, max(5, width))
+		used += width
+	}
+	m.visibleColumnCount = len(headers)
+	m.table.SetColumns(headers, widths, m.selectedColumn-m.firstColumn)
+}
+
+func (m *logsViewer) tableDisplayWidth() int {
+	if m.showDetails && m.width >= 100 {
+		return m.width * 3 / 5
+	}
+	return m.width
+}
+
+func (m *logsViewer) refreshTableRows() {
+	rows := make([]widgets.Row, 0, len(m.entries))
+	for i, entry := range m.entries {
+		row := widgets.RowData{"_row_index": i}
+		if len(m.columns) == 0 {
+			row["time"] = entry.Time.Format("2006-01-02 15:04:05.000")
+			row["message"] = entry.Message
+		} else {
+			for _, name := range m.columns {
+				row[name] = tableCellText(entry.Values[name])
+			}
+		}
+		rows = append(rows, widgets.NewRow(row))
+	}
+	m.table.SetRows(rows)
+}
+
+func (m *logsViewer) tableTitle() string {
+	page := m.offset/max(1, m.config.WindowSize) + 1
+	title := fmt.Sprintf("%s.%s | Page %d | %d rows", m.config.Database, m.config.Table, page, len(m.entries))
+	if len(m.columns) > 0 {
+		title += fmt.Sprintf(" | Columns %d-%d/%d", m.firstColumn+1, min(len(m.columns), m.firstColumn+m.visibleColumnCount), len(m.columns))
+		if m.config.SortField != "" {
+			direction := "↑"
+			if m.config.SortDesc {
+				direction = "↓"
+			}
+			title += " | Sort: " + m.config.SortField + direction
 		}
 	}
-	return true
+	return title
 }
 
 // getNodeAtPath returns the node at the given path in the filter tree
@@ -1664,15 +1647,14 @@ func getParentPath(path []int) []int {
 	return path[:len(path)-1]
 }
 
-// nodeWithPath represents a node and its path in the tree
+// nodeWithPath represents a node path in the tree
 type nodeWithPath struct {
-	Node *FilterNode
 	Path []int
 }
 
 // flattenTree returns all nodes in depth-first order with their paths
 func flattenTree(node *FilterNode, path []int) []nodeWithPath {
-	result := []nodeWithPath{{Node: node, Path: path}}
+	result := []nodeWithPath{{Path: path}}
 	if node.IsGroup {
 		for i, child := range node.Children {
 			childPath := make([]int, len(path)+1)
@@ -1687,14 +1669,6 @@ func flattenTree(node *FilterNode, path []int) []nodeWithPath {
 // getSelectedNode returns the currently selected node
 func (m *logsViewer) getSelectedNode() *FilterNode {
 	return m.getNodeAtPath(m.selectedPath)
-}
-
-// getParentNode returns the parent of the selected node
-func (m *logsViewer) getParentNode() *FilterNode {
-	if len(m.selectedPath) == 0 {
-		return nil
-	}
-	return m.getNodeAtPath(m.selectedPath[:len(m.selectedPath)-1])
 }
 
 // getTotalFilterCount returns total number of conditions in the tree
@@ -1783,27 +1757,11 @@ func (m *logsViewer) deleteSelectedNode() {
 	}
 }
 
-// cycleGroupLogic cycles the logic of the selected group (AND → OR → NOT AND → NOT OR)
-func (m *logsViewer) cycleGroupLogic() {
-	node := m.getSelectedNode()
-	if node == nil || !node.IsGroup {
-		return
-	}
-	node.CycleLogic()
-	m.filtersChanged = true
-}
-
 // recalculateTableHeight recalculates and updates table height based on current overview mode
 func (m *logsViewer) recalculateTableHeight() {
 	// Calculate actual title lines (title might wrap on narrow terminals)
 	titleStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("6"))
-	pageNum := (m.offset / m.config.WindowSize) + 1
-	title := fmt.Sprintf("Log Entries | Page %d (offset: %d, window: %d) | From: %s To: %s",
-		pageNum,
-		m.offset,
-		m.config.WindowSize,
-		m.firstEntryTime.Format("2006-01-02 15:04:05.000 MST"),
-		m.lastEntryTime.Format("2006-01-02 15:04:05.000 MST"))
+	title := m.tableTitle()
 	renderedTitle := titleStyle.Render(title)
 	titleLines := strings.Count(renderedTitle, "\n") + 1
 
@@ -1896,6 +1854,9 @@ func (m *logsViewer) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
+		if len(m.columns) > 0 {
+			m.refreshTableColumns()
+		}
 
 		// Resize details viewport to match new terminal dimensions
 		m.detailsViewport.SetWidth(msg.Width)
@@ -1967,10 +1928,20 @@ func (m *logsViewer) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.err = msg.Err
 			return m, nil
 		}
+		m.err = nil
 
 		m.entries = msg.Entries
-		m.firstEntryTime = msg.FirstEntryTime
-		m.lastEntryTime = msg.LastEntryTime
+		if len(msg.Columns) > 0 {
+			m.columns = append([]string(nil), msg.Columns...)
+			m.config.AllFields = m.columns
+			m.allFields = m.columns
+			m.filterFieldDD.SetOptions(m.columns)
+		} else if len(m.columns) == 0 && len(m.config.AllFields) > 0 {
+			m.columns = append([]string(nil), m.config.AllFields...)
+		}
+		if len(m.columns) > 0 {
+			m.refreshTableColumns()
+		}
 		m.totalRows = msg.TotalRows
 		m.levelCounts = msg.LevelCounts
 		// LevelTimeSeries and TimeLabels will be populated by OverviewDataMsg
@@ -1978,28 +1949,10 @@ func (m *logsViewer) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Recalculate table height based on current state (filter form, overview, etc.)
 		m.recalculateTableHeight()
 
-		// Convert to table rows
-		var rows []widgets.Row
-		for _, entry := range msg.Entries {
-			timeStr := entry.Time.Format("2006-01-02 15:04:05.000")
-
-			// Apply color to message based on log level
-			messageColor := getLogLevelColor(entry.Level)
-			messageStyled := lipgloss.NewStyle().Foreground(messageColor).Render(entry.Message)
-
-			rowData := widgets.RowData{
-				"time":       timeStr,
-				"message":    messageStyled,
-				"_plain_msg": entry.Message, // Store plain message for matching
-				"_level":     entry.Level,   // Store level for matching
-			}
-
-			rows = append(rows, widgets.NewRow(rowData))
-		}
-		m.table.SetRows(rows)
+		m.refreshTableRows()
 
 		// Trigger overview data fetch if overview is visible and we have time range
-		if m.overviewMode && m.app != nil && !m.app.state.FromTime.IsZero() && !m.app.state.ToTime.IsZero() {
+		if m.overviewMode && m.config.TimeField != "" && m.config.LevelField != "" && m.app != nil && !m.app.state.FromTime.IsZero() && !m.app.state.ToTime.IsZero() {
 			// Calculate sparkline width for bucket count
 			contentWidth := m.width - 2
 			sparklineRowLabelWidth := 14 // "  ERROR     : "
@@ -2098,133 +2051,15 @@ func (m *logsViewer) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.handleOverviewKey(msg)
 		}
 
-		// Handle details view
 		if m.showDetails {
-			// Calculate total selectable fields:
-			// 0 = Time, 1 = Level (if present), 2 = Message, 3+ = AllFields
-			hasLevel := m.selectedEntry.Level != ""
-			fixedFieldCount := 2 // Time, Message
-			if hasLevel {
-				fixedFieldCount = 3 // Time, Level, Message
-			}
-			totalFields := fixedFieldCount + len(m.detailsFieldNames)
-
-			switch msg.String() {
-			case "esc", "q":
-				m.showDetails = false
-				return m, nil
-
-			case "up", "k":
-				if m.detailsSelectedIdx > 0 {
-					m.detailsSelectedIdx--
-					selectedLine, _ := m.detailsContentMetrics()
-					if selectedLine < m.detailsViewport.YOffset() {
-						m.detailsViewport.SetYOffset(selectedLine)
-					}
-				}
-				return m, nil
-
-			case "down", "j":
-				if m.detailsSelectedIdx < totalFields-1 {
-					m.detailsSelectedIdx++
-					selectedLine, _ := m.detailsContentMetrics()
-					if selectedLine >= m.detailsViewport.YOffset()+m.detailsViewport.Height() {
-						m.detailsViewport.SetYOffset(selectedLine - m.detailsViewport.Height() + 1)
-					}
-				}
-				return m, nil
-
-			case "pgup", "b":
-				newOffset := m.detailsViewport.YOffset() - m.detailsViewport.Height()
-				if newOffset < 0 {
-					newOffset = 0
-				}
-				m.detailsViewport.SetYOffset(newOffset)
-				return m, nil
-
-			case "pgdown", "f":
-				_, totalLines := m.detailsContentMetrics()
-				maxOffset := totalLines - m.detailsViewport.Height()
-				if maxOffset < 0 {
-					maxOffset = 0
-				}
-				newOffset := m.detailsViewport.YOffset() + m.detailsViewport.Height()
-				if newOffset > maxOffset {
-					newOffset = maxOffset
-				}
-				m.detailsViewport.SetYOffset(newOffset)
-				return m, nil
-
-			case "home":
-				m.detailsViewport.SetYOffset(0)
-				return m, nil
-
-			case "end":
-				_, totalLines := m.detailsContentMetrics()
-				maxOffset := totalLines - m.detailsViewport.Height()
-				if maxOffset < 0 {
-					maxOffset = 0
-				}
-				m.detailsViewport.SetYOffset(maxOffset)
-				return m, nil
-
-			case "enter":
-				// Add selected field as filter (field = value)
-				var fieldName, fieldValue string
-				if hasLevel {
-					switch m.detailsSelectedIdx {
-					case 0: // Time
-						fieldName = m.config.TimeField
-						fieldValue = m.selectedEntry.Time.Format("2006-01-02 15:04:05")
-					case 1: // Level
-						fieldName = m.config.LevelField
-						fieldValue = m.selectedEntry.Level
-					case 2: // Message
-						fieldName = m.config.MessageField
-						fieldValue = m.selectedEntry.Message
-					default: // AllFields
-						idx := m.detailsSelectedIdx - 3
-						if idx >= 0 && idx < len(m.detailsFieldNames) {
-							fieldName = m.detailsFieldNames[idx]
-							value := m.selectedEntry.AllFields[fieldName]
-							fieldValue = fmt.Sprintf("%v", value)
-						}
-					}
-				} else {
-					switch m.detailsSelectedIdx {
-					case 0: // Time
-						fieldName = m.config.TimeField
-						fieldValue = m.selectedEntry.Time.Format("2006-01-02 15:04:05")
-					case 1: // Message
-						fieldName = m.config.MessageField
-						fieldValue = m.selectedEntry.Message
-					default: // AllFields
-						idx := m.detailsSelectedIdx - 2
-						if idx >= 0 && idx < len(m.detailsFieldNames) {
-							fieldName = m.detailsFieldNames[idx]
-							value := m.selectedEntry.AllFields[fieldName]
-							fieldValue = fmt.Sprintf("%v", value)
-						}
-					}
-				}
-
-				if fieldName != "" {
-					// Add filter to root group using tree-based structure
-					m.addConditionToSelected(fieldName, "=", fieldValue)
-					m.showDetails = false
-					m.showFilterForm = true // Show filter form so user can see the added filter
-					m.recalculateTableHeight()
-				}
-				return m, nil
-			}
-			return m, nil
+			return m.handleTableDetailsKey(msg)
 		}
 
 		// Normal table mode keys (or overview mode with table focus)
 		switch msg.String() {
 		case "esc", "q":
 			// If overview is hidden, show it
-			if !m.overviewMode {
+			if !m.overviewMode && m.config.TimeField != "" && m.config.LevelField != "" {
 				m.overviewMode = true
 				m.focusOverview = true
 				m.selectedLevel = 0
@@ -2233,10 +2068,14 @@ func (m *logsViewer) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			// If overview is already visible, exit to main menu
-			return m, func() tea.Msg {
-				return tea.KeyPressMsg{Code: tea.KeyEscape}
+			if m.app != nil {
+				m.app.SwitchToMainPage("")
 			}
+			return m, nil
 		case "0":
+			if m.config.TimeField == "" || m.config.LevelField == "" {
+				return m, nil
+			}
 			// Toggle overview mode (works even without data)
 			// Note: Ctrl+0 is not a valid terminal sequence, so we use just "0"
 			if !m.overviewMode {
@@ -2272,52 +2111,13 @@ func (m *logsViewer) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				// Pass through to table widget to exit filter mode
 				break
 			}
-			// Show details for selected row
 			selected := m.table.HighlightedRow()
-			if selected.Data != nil && len(m.entries) > 0 {
-				// Find corresponding entry by matching time, message, and level
-				// This ensures we find the exact entry even if multiple entries have the same timestamp
-				timeData, ok := selected.Data["time"]
-				if !ok || timeData == nil {
-					return m, nil
-				}
-				timeStr, ok := timeData.(string)
-				if !ok {
-					return m, nil
-				}
-
-				// Get plain message and level for unique matching
-				plainMsgData, _ := selected.Data["_plain_msg"]
-				plainMsg, _ := plainMsgData.(string)
-				levelData, _ := selected.Data["_level"]
-				level, _ := levelData.(string)
-
-				// Search for matching entry
-				for _, entry := range m.entries {
-					if entry.Time.Format("2006-01-02 15:04:05.000") == timeStr &&
-						entry.Message == plainMsg &&
-						entry.Level == level {
-						m.selectedEntry = entry
-						m.showDetails = true
-						// Initialize details navigation
-						m.detailsSelectedIdx = 0        // Start with Time field selected
-						m.detailsViewport.SetYOffset(0) // Reset scroll position
-						// Cache sorted field names for navigation
-						m.detailsFieldNames = make([]string, 0, len(entry.AllFields))
-						for fieldName := range entry.AllFields {
-							m.detailsFieldNames = append(m.detailsFieldNames, fieldName)
-						}
-						// Sort field names
-						for i := 0; i < len(m.detailsFieldNames)-1; i++ {
-							for j := i + 1; j < len(m.detailsFieldNames); j++ {
-								if m.detailsFieldNames[i] > m.detailsFieldNames[j] {
-									m.detailsFieldNames[i], m.detailsFieldNames[j] = m.detailsFieldNames[j], m.detailsFieldNames[i]
-								}
-							}
-						}
-						break
-					}
-				}
+			if index, ok := selected.Data["_row_index"].(int); ok && index >= 0 && index < len(m.entries) {
+				m.selectedEntry = m.entries[index]
+				m.showDetails = true
+				m.detailsSelectedIdx = 0
+				m.detailsFieldNames = append([]string(nil), m.columns...)
+				m.detailsViewport.SetYOffset(0)
 			}
 			return m, nil
 		case "ctrl+n":
@@ -2347,6 +2147,28 @@ func (m *logsViewer) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, m.app.fetchLogsDataCmd(m.config, newOffset, m.rootFilter)
 			}
 			return m, nil
+		case "left", "right":
+			if m.table.IsFiltering() || len(m.columns) == 0 {
+				break
+			}
+			if msg.String() == "left" {
+				m.selectedColumn = max(0, m.selectedColumn-1)
+			} else {
+				m.selectedColumn = min(len(m.columns)-1, m.selectedColumn+1)
+			}
+			m.refreshTableColumns()
+			return m, nil
+		case "s":
+			if m.table.IsFiltering() || len(m.columns) == 0 || m.app == nil {
+				break
+			}
+			field := m.columns[m.selectedColumn]
+			m.config.SortDesc = m.config.SortField == field && !m.config.SortDesc
+			m.config.SortField = field
+			m.config.AllFields = m.columns
+			m.offset = 0
+			m.loading = true
+			return m, m.app.fetchLogsDataCmd(m.config, 0, m.rootFilter)
 		}
 	}
 
@@ -2397,7 +2219,7 @@ func (m *logsViewer) handleFilterFormKey(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			// Move to previous node in depth-first order
 			for i, item := range flat {
-				if pathEqual(item.Path, m.selectedPath) {
+				if slices.Equal(item.Path, m.selectedPath) {
 					if i > 0 {
 						m.selectedPath = flat[i-1].Path
 						m.groupFocusPos = 0 // Reset to logic position
@@ -2421,7 +2243,7 @@ func (m *logsViewer) handleFilterFormKey(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			// Find current position
 			for i, item := range flat {
-				if pathEqual(item.Path, m.selectedPath) {
+				if slices.Equal(item.Path, m.selectedPath) {
 					if i < len(flat)-1 {
 						// Move to next node
 						m.selectedPath = flat[i+1].Path
@@ -2470,27 +2292,7 @@ func (m *logsViewer) handleFilterFormKey(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case "enter":
 		if m.applyFocused {
-			// Apply filters
-			if m.filtersChanged && m.app != nil {
-				m.showFilterForm = false
-				m.applyFocused = false
-				m.loading = true
-				m.offset = 0
-				m.filtersChanged = false
-				// Reset sparklines to force refresh with new filters
-				m.levelTimeSeries = nil
-				m.timeLabels = nil
-				m.recalculateTableHeight()
-				sparklineWidth := m.width - 20
-				if sparklineWidth < 40 {
-					sparklineWidth = 40
-				}
-				return m, tea.Batch(
-					m.app.fetchLogsDataCmd(m.config, 0, m.rootFilter),
-					m.app.fetchOverviewDataCmd(m.config, m.app.state.FromTime, m.app.state.ToTime, sparklineWidth, m.rootFilter),
-				)
-			}
-			return m, nil
+			return m.applyFilterForm()
 		}
 		// Handle Enter based on selected element
 		node := m.getSelectedNode()
@@ -2597,32 +2399,31 @@ func (m *logsViewer) handleFilterFormKey(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case "ctrl+enter":
-		// Apply filters if there are changes
-		if m.filtersChanged && m.app != nil {
-			m.showFilterForm = false
-			m.applyFocused = false
-			m.loading = true
-			m.offset = 0 // Reset to first page when filter changes
-			m.filtersChanged = false
-			// Reset sparklines to force refresh with new filters
-			m.levelTimeSeries = nil
-			m.timeLabels = nil
-			m.recalculateTableHeight()
-			// Calculate sparkline width for overview refresh
-			sparklineWidth := m.width - 20 // Approximate width available for sparklines
-			if sparklineWidth < 40 {
-				sparklineWidth = 40
-			}
-			// Fetch both logs data and overview data with filters
-			return m, tea.Batch(
-				m.app.fetchLogsDataCmd(m.config, 0, m.rootFilter),
-				m.app.fetchOverviewDataCmd(m.config, m.app.state.FromTime, m.app.state.ToTime, sparklineWidth, m.rootFilter),
-			)
-		}
-		return m, nil
+		return m.applyFilterForm()
 	}
 
 	return m, nil
+}
+
+func (m *logsViewer) applyFilterForm() (tea.Model, tea.Cmd) {
+	if !m.filtersChanged || m.app == nil {
+		return m, nil
+	}
+
+	m.showFilterForm = false
+	m.applyFocused = false
+	m.loading = true
+	m.offset = 0
+	m.filtersChanged = false
+	m.levelTimeSeries = nil
+	m.timeLabels = nil
+	m.recalculateTableHeight()
+
+	sparklineWidth := max(m.width-20, 40)
+	return m, tea.Batch(
+		m.app.fetchLogsDataCmd(m.config, 0, m.rootFilter),
+		m.app.fetchOverviewDataCmd(m.config, m.app.state.FromTime, m.app.state.ToTime, sparklineWidth, m.rootFilter),
+	)
 }
 
 // handleLogicDropdownKey handles key events when logic dropdown is shown
@@ -3084,14 +2885,23 @@ func (m *logsViewer) resetZoom() (tea.Model, tea.Cmd) {
 
 func (m *logsViewer) View() tea.View {
 	if m.loading {
-		return tea.NewView("Loading logs, please wait...")
+		return tea.NewView("Loading table, please wait...")
 	}
 	if m.err != nil {
-		return tea.NewView(fmt.Sprintf("Error loading logs: %v\n\nPress ESC to return", m.err))
+		return tea.NewView(fmt.Sprintf("Error loading table: %v\n\nPress ESC to return", m.err))
 	}
 
 	if m.showDetails {
-		return tea.NewView(m.renderDetails())
+		if m.width < 100 {
+			return tea.NewView(m.renderTableDetails())
+		}
+		leftWidth := m.tableDisplayWidth()
+		m.table.SetSize(leftWidth, max(5, m.height-2))
+		m.refreshTableColumns()
+		m.detailsViewport.SetWidth(max(1, m.width-leftWidth-2))
+		m.detailsViewport.SetHeight(max(1, m.height-3))
+		divider := strings.TrimSuffix(strings.Repeat("│\n", max(1, m.height-1)), "\n")
+		return tea.NewView(lipgloss.JoinHorizontal(lipgloss.Top, m.table.View(), divider, m.renderTableDetails()))
 	}
 
 	titleStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("6"))
@@ -3115,13 +2925,7 @@ func (m *logsViewer) View() tea.View {
 		Width(overviewContentWidth)
 
 	// Title with time range and pagination info
-	pageNum := (m.offset / m.config.WindowSize) + 1
-	title := fmt.Sprintf("Log Entries | Page %d (offset: %d, window: %d) | From: %s To: %s",
-		pageNum,
-		m.offset,
-		m.config.WindowSize,
-		m.firstEntryTime.Format("2006-01-02 15:04:05.000 MST"),
-		m.lastEntryTime.Format("2006-01-02 15:04:05.000 MST"))
+	title := m.tableTitle()
 
 	// Set table border color based on focus state
 	tableBorderColor := lipgloss.Color("15") // White (focused)
@@ -3232,18 +3036,12 @@ func (m *logsViewer) View() tea.View {
 
 	// Show zoom menu instead of normal content when active
 	if m.showZoomMenu {
-		// Render base content dimmed in background
-		dimmedContent := lipgloss.NewStyle().Foreground(lipgloss.Color("240")).Render(content)
-		// Overlay menu on top
-		return tea.NewView(dimmedContent + "\n" + m.renderZoomMenu())
+		return tea.NewView(m.renderZoomMenu())
 	}
 
 	// Show filter form modal when active
 	if m.showFilterForm {
-		// Render base content dimmed in background
-		dimmedContent := lipgloss.NewStyle().Foreground(lipgloss.Color("240")).Render(content)
-		// Overlay filter modal on top
-		return tea.NewView(dimmedContent + "\n" + m.renderFilterFormModal())
+		return tea.NewView(m.renderFilterFormModal())
 	}
 
 	// Debug: log the first 3 lines of content to verify title is included
@@ -3431,7 +3229,7 @@ func (m *logsViewer) renderFilterFormModal() string {
 func (m *logsViewer) renderFilterNode(node *FilterNode, depth int, path []int) string {
 	indent := strings.Repeat("    ", depth)
 	var result strings.Builder
-	isSelected := pathEqual(path, m.selectedPath) && m.filterMode == "tree"
+	isSelected := slices.Equal(path, m.selectedPath) && m.filterMode == "tree"
 
 	if node.IsGroup {
 		// Delete button (not for root)
@@ -3952,7 +3750,7 @@ func (m *logsViewer) generateSparklineForLevels() string {
 				// Swap foreground and background for clean inline cursor
 				highlightStyle := lipgloss.NewStyle().
 					Foreground(lipgloss.Color("0")). // Black foreground
-					Background(levelColor).               // Use level color as background
+					Background(levelColor).          // Use level color as background
 					Bold(true)
 				styledSparkline.WriteString(highlightStyle.Render(string(char)))
 			} else {
@@ -4079,178 +3877,6 @@ func formatFieldValue(value interface{}) string {
 	}
 }
 
-func (m *logsViewer) renderDetails() string {
-	titleStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("6"))
-	labelStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("11"))
-	selectedLabelStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("0")).Background(lipgloss.Color("11"))
-	selectedValueStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("0")).Background(lipgloss.Color("6"))
-	helpStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
-	scrollStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("8")).Align(lipgloss.Right)
-
-	viewportWidth := m.detailsViewport.Width()
-	hasLevel := m.selectedEntry.Level != ""
-	currentIdx := 0
-
-	// Build viewport content (scrollable area only — title and help are outside)
-	var sb strings.Builder
-
-	// Time field (index 0)
-	if m.detailsSelectedIdx == currentIdx {
-		sb.WriteString(selectedLabelStyle.Render("▶ Time: "))
-		sb.WriteString(selectedValueStyle.Render(m.selectedEntry.Time.Format("2006-01-02 15:04:05.000 MST")))
-	} else {
-		sb.WriteString(labelStyle.Render("  Time: "))
-		sb.WriteString(m.selectedEntry.Time.Format("2006-01-02 15:04:05.000 MST"))
-	}
-	sb.WriteString("\n\n")
-	currentIdx++
-
-	// Level field (index 1 if present)
-	if hasLevel {
-		if m.detailsSelectedIdx == currentIdx {
-			sb.WriteString(selectedLabelStyle.Render("▶ Level: "))
-			sb.WriteString(selectedValueStyle.Render(m.selectedEntry.Level))
-		} else {
-			sb.WriteString(labelStyle.Render("  Level: "))
-			sb.WriteString(m.selectedEntry.Level)
-		}
-		sb.WriteString("\n\n")
-		currentIdx++
-	}
-
-	// Message field — wrap text to viewport width
-	wrappedMessage := wrapText(m.selectedEntry.Message, viewportWidth)
-	if m.detailsSelectedIdx == currentIdx {
-		sb.WriteString(selectedLabelStyle.Render("▶ Message:"))
-		sb.WriteString("\n")
-		sb.WriteString(selectedValueStyle.Render(wrappedMessage))
-	} else {
-		sb.WriteString(labelStyle.Render("  Message:"))
-		sb.WriteString("\n")
-		sb.WriteString(wrappedMessage)
-	}
-	sb.WriteString("\n\n")
-	currentIdx++
-
-	// Show all fields if available (use cached sorted field names)
-	if len(m.detailsFieldNames) > 0 {
-		sb.WriteString(titleStyle.Render("All Fields"))
-		sb.WriteString("\n\n")
-
-		for _, fieldName := range m.detailsFieldNames {
-			value := m.selectedEntry.AllFields[fieldName]
-			valueStr := wrapText(formatFieldValue(value), viewportWidth)
-
-			if m.detailsSelectedIdx == currentIdx {
-				sb.WriteString(selectedLabelStyle.Render("▶ " + fieldName + ": "))
-				sb.WriteString(selectedValueStyle.Render(valueStr))
-			} else {
-				sb.WriteString(labelStyle.Render("  " + fieldName + ": "))
-				sb.WriteString(valueStr)
-			}
-			sb.WriteString("\n")
-			currentIdx++
-		}
-		sb.WriteString("\n")
-	}
-
-	// Set content in viewport
-	m.detailsViewport.SetContent(sb.String())
-
-	// Build final output: title (pinned) + viewport (scrollable) + scroll indicator + help (pinned)
-	titleBar := titleStyle.Render("Log Entry Details")
-
-	// Scroll position indicator
-	var scrollIndicator string
-	totalContentLines := m.detailsViewport.TotalLineCount()
-	visibleHeight := m.detailsViewport.Height()
-	if totalContentLines > visibleHeight {
-		topLine := m.detailsViewport.YOffset() + 1
-		bottomLine := m.detailsViewport.YOffset() + visibleHeight
-		if bottomLine > totalContentLines {
-			bottomLine = totalContentLines
-		}
-		pct := int(float64(m.detailsViewport.YOffset()+visibleHeight) / float64(totalContentLines) * 100)
-		if pct > 100 {
-			pct = 100
-		}
-		scrollIndicator = scrollStyle.Width(viewportWidth).Render(
-			fmt.Sprintf("Lines %d-%d of %d (%d%%)", topLine, bottomLine, totalContentLines, pct),
-		)
-	}
-
-	helpLine := helpStyle.Render("↑↓: Navigate | PgUp/PgDn: Scroll | Enter: Add as filter | ESC: Close")
-
-	// Assemble final view
-	var output strings.Builder
-	output.WriteString(titleBar)
-	output.WriteString("\n")
-	output.WriteString(m.detailsViewport.View())
-	output.WriteString("\n")
-	if scrollIndicator != "" {
-		output.WriteString(scrollIndicator)
-	}
-	output.WriteString(helpLine)
-
-	// Pad to full terminal dimensions to prevent rendering artifacts
-	return lipgloss.NewStyle().Width(m.width).Height(m.height).Render(output.String())
-}
-
-// detailsContentMetrics calculates the line number of the selected field
-// and total content lines in the details view, without building the content string.
-func (m *logsViewer) detailsContentMetrics() (selectedLine int, totalLines int) {
-	viewportWidth := m.detailsViewport.Width()
-	hasLevel := m.selectedEntry.Level != ""
-	line := 0 // title is outside viewport now; content starts at line 0
-	currentIdx := 0
-	selectedLine = 0
-
-	// Time field (1 line + blank)
-	if m.detailsSelectedIdx == currentIdx {
-		selectedLine = line
-	}
-	line += 2
-	currentIdx++
-
-	// Level field (if present, 1 line + blank)
-	if hasLevel {
-		if m.detailsSelectedIdx == currentIdx {
-			selectedLine = line
-		}
-		line += 2
-		currentIdx++
-	}
-
-	// Message field: "  Message:" label (1 line) + wrapped message text (N lines) + blank
-	if m.detailsSelectedIdx == currentIdx {
-		selectedLine = line
-	}
-	wrappedMsg := wrapText(m.selectedEntry.Message, viewportWidth)
-	messageTextLines := 1 + strings.Count(wrappedMsg, "\n")
-	line += 1 + messageTextLines + 1 // label + text lines + blank
-	currentIdx++
-
-	// "All Fields" section
-	if len(m.detailsFieldNames) > 0 {
-		line += 2 // "All Fields" header + blank
-
-		for _, fieldName := range m.detailsFieldNames {
-			if m.detailsSelectedIdx == currentIdx {
-				selectedLine = line
-			}
-			value := m.selectedEntry.AllFields[fieldName]
-			wrappedVal := wrapText(formatFieldValue(value), viewportWidth)
-			fieldLines := 1 + strings.Count(wrappedVal, "\n")
-			line += fieldLines
-			currentIdx++
-		}
-		line++ // trailing blank
-	}
-
-	totalLines = line
-	return
-}
-
 // IsTableFiltering returns true if the table is currently in filter mode
 func (m *logsViewer) IsTableFiltering() bool {
 	return m.table.IsFiltering()
@@ -4266,7 +3892,7 @@ func (m *logsViewer) renderMainHelpLine() string {
 	}
 
 	// Normal mode: show all available shortcuts
-	return helpStyle.Render("↑↓/PgUp/PgDn: Scroll | Ctrl+P/N: Prev/Next window | /: Filter | Ctrl+F: Filters | Tab: Focus | Enter: Details | Esc: Back")
+	return helpStyle.Render("↑↓: Rows | ←→: Columns | s: Sort | Ctrl+P/N: Pages | /: Search | Ctrl+F: Filters | Enter: Details | Esc: Back")
 }
 
 // renderZoomMenu renders the zoom action menu
@@ -4372,9 +3998,11 @@ func formatDuration(d time.Duration) string {
 // buildFilterCondition builds a single filter condition
 func buildFilterCondition(filter LogFilter) (string, []interface{}) {
 	// Escape field name by wrapping in backticks
-	field := "`" + strings.ReplaceAll(filter.Field, "`", "``") + "`"
+	field := quoteCHIdentifier(filter.Field)
 
 	switch filter.Operator {
+	case "=", "!=", ">", "<", ">=", "<=":
+		return fmt.Sprintf("%s %s ?", field, filter.Operator), []interface{}{filter.Value}
 	case "IS NULL", "IS NOT NULL":
 		// No value needed for NULL checks
 		return fmt.Sprintf("%s %s", field, filter.Operator), nil
@@ -4391,27 +4019,12 @@ func buildFilterCondition(filter LogFilter) (string, []interface{}) {
 		}
 		return fmt.Sprintf("%s %s (%s)", field, filter.Operator, strings.Join(placeholders, ", ")), args
 	default:
-		return fmt.Sprintf("%s %s ?", field, filter.Operator), []interface{}{filter.Value}
+		return "0", nil
 	}
 }
 
-// buildWhereClause builds SQL WHERE clause from log filters (simple AND combination)
-func buildWhereClause(filters []LogFilter) (string, []interface{}) {
-	if len(filters) == 0 {
-		return "", nil
-	}
-
-	var conditions []string
-	var args []interface{}
-
-	for _, filter := range filters {
-		cond, condArgs := buildFilterCondition(filter)
-		conditions = append(conditions, cond)
-		args = append(args, condArgs...)
-	}
-
-	whereClause := strings.Join(conditions, " AND ")
-	return whereClause, args
+func quoteCHIdentifier(name string) string {
+	return "`" + strings.NewReplacer("\\", "\\\\", "`", "\\`").Replace(name) + "`"
 }
 
 // buildWhereFromTree builds SQL WHERE clause from a filter tree (new recursive structure)
@@ -4440,7 +4053,7 @@ func buildWhereFromTree(node *FilterNode) (string, []interface{}) {
 	}
 	isNot := strings.HasPrefix(logic, "NOT ")
 	combinator := strings.TrimPrefix(logic, "NOT ")
-	if combinator == "" {
+	if combinator != "AND" && combinator != "OR" {
 		combinator = "AND"
 	}
 
@@ -4471,8 +4084,8 @@ func buildWhereFromTree(node *FilterNode) (string, []interface{}) {
 
 // fetchAllTableFields fetches all column names from a table
 func (a *App) fetchAllTableFields(database, table string) []string {
-	query := fmt.Sprintf("DESCRIBE TABLE `%s`.`%s`", database, table)
-	rows, err := a.state.ClickHouse.Query(query)
+	query := "SELECT name FROM system.columns WHERE database = ? AND table = ? ORDER BY position"
+	rows, err := a.state.ClickHouse.Query(query, database, table)
 	if err != nil {
 		log.Error().Err(err).Str("database", database).Str("table", table).Msg("Error describing table")
 		return nil
@@ -4485,12 +4098,15 @@ func (a *App) fetchAllTableFields(database, table string) []string {
 
 	var fields []string
 	for rows.Next() {
-		var name, typeStr, defaultType, defaultExpr, comment, codecExpr, ttlExpr string
-		if err := rows.Scan(&name, &typeStr, &defaultType, &defaultExpr, &comment, &codecExpr, &ttlExpr); err != nil {
+		var name string
+		if err := rows.Scan(&name); err != nil {
 			log.Error().Err(err).Msg("Error scanning table field")
 			continue
 		}
 		fields = append(fields, name)
+	}
+	if err := rows.Err(); err != nil {
+		log.Error().Err(err).Msg("Error reading table fields")
 	}
 
 	return fields
@@ -4504,6 +4120,8 @@ func (a *App) ShowLogsViewer(config LogConfig) tea.Cmd {
 
 	// Fetch all table fields for filter dropdown
 	viewer.allFields = a.fetchAllTableFields(config.Database, config.Table)
+	viewer.config.AllFields = viewer.allFields
+	config.AllFields = viewer.allFields
 	if len(viewer.allFields) > 0 {
 		viewer.filterFieldDD.SetOptions(viewer.allFields)
 	}
@@ -4521,70 +4139,69 @@ func (a *App) ShowLogsViewer(config LogConfig) tea.Cmd {
 	return nil
 }
 
+func buildTableQuery(config LogConfig, offset int, rootFilter *FilterNode, fromTime, toTime time.Time) (string, []interface{}) {
+	queryBuilder := fmt.Sprintf("SELECT * FROM %s.%s", quoteCHIdentifier(config.Database), quoteCHIdentifier(config.Table))
+
+	var timeConditions []string
+	var args []interface{}
+	validTimeRange := !fromTime.IsZero() && !toTime.IsZero() && !toTime.Before(fromTime)
+	if validTimeRange && config.TimeField != "" {
+		timeConditions = append(timeConditions,
+			fmt.Sprintf("%s >= ? AND %s <= ?", quoteCHIdentifier(config.TimeField), quoteCHIdentifier(config.TimeField)))
+		args = append(args, fromTime, toTime)
+	}
+
+	if validTimeRange && config.DateField != "" {
+		timeConditions = append(timeConditions,
+			fmt.Sprintf("%s >= toDate(?) AND %s <= toDate(?)", quoteCHIdentifier(config.DateField), quoteCHIdentifier(config.DateField)))
+		args = append(args, fromTime, toTime)
+	}
+
+	if validTimeRange && config.TimeMsField != "" {
+		timeConditions = append(timeConditions,
+			fmt.Sprintf("%s >= ? AND %s <= ?", quoteCHIdentifier(config.TimeMsField), quoteCHIdentifier(config.TimeMsField)))
+		args = append(args, fromTime, toTime)
+	}
+
+	// Build WHERE clause from user filter tree
+	whereClause, whereArgs := buildWhereFromTree(rootFilter)
+
+	// Combine time conditions with user filters
+	var allConditions []string
+	allConditions = append(allConditions, timeConditions...)
+	if whereClause != "" {
+		allConditions = append(allConditions, whereClause)
+		args = append(args, whereArgs...)
+	}
+
+	if len(allConditions) > 0 {
+		queryBuilder += " WHERE " + strings.Join(allConditions, " AND ")
+	}
+
+	orderByField := config.SortField
+	if orderByField == "" {
+		orderByField = config.TimeMsField
+		if orderByField == "" {
+			orderByField = config.TimeField
+		}
+	}
+	if orderByField != "" && (len(config.AllFields) == 0 || slices.Contains(config.AllFields, orderByField)) {
+		queryBuilder += " ORDER BY " + quoteCHIdentifier(orderByField)
+		if config.SortField != "" && config.SortDesc {
+			queryBuilder += " DESC"
+		}
+	}
+
+	// Add LIMIT and OFFSET
+	queryBuilder += fmt.Sprintf(" LIMIT %d OFFSET %d", max(1, config.WindowSize), max(0, offset))
+
+	return queryBuilder, args
+}
+
 // fetchLogsDataCmd fetches log data from ClickHouse
 func (a *App) fetchLogsDataCmd(config LogConfig, offset int, rootFilter *FilterNode) tea.Cmd {
 	return func() tea.Msg {
-		// Build query - select all fields (*)
-		queryBuilder := fmt.Sprintf(
-			"SELECT * FROM `%s`.`%s`",
-			config.Database,
-			config.Table,
-		)
-
-		// Build time range conditions (always required)
-		var timeConditions []string
-		fromTime := a.state.FromTime
-		toTime := a.state.ToTime
-
-		// TimeField condition (required)
-		if config.TimeField != "" {
-			timeConditions = append(timeConditions,
-				fmt.Sprintf("%s >= toDateTime('%s') AND %s <= toDateTime('%s')",
-					config.TimeField, fromTime.Format("2006-01-02 15:04:05"),
-					config.TimeField, toTime.Format("2006-01-02 15:04:05")))
-		}
-
-		// DateField condition (optional, for partition pruning)
-		if config.DateField != "" {
-			timeConditions = append(timeConditions,
-				fmt.Sprintf("%s >= toDate('%s') AND %s <= toDate('%s')",
-					config.DateField, fromTime.Format("2006-01-02"),
-					config.DateField, toTime.Format("2006-01-02")))
-		}
-
-		// TimeMsField condition (optional, for millisecond precision)
-		if config.TimeMsField != "" {
-			timeConditions = append(timeConditions,
-				fmt.Sprintf("%s >= toDateTime64('%s', 3) AND %s <= toDateTime64('%s', 3)",
-					config.TimeMsField, fromTime.Format("2006-01-02 15:04:05.000"),
-					config.TimeMsField, toTime.Format("2006-01-02 15:04:05.999")))
-		}
-
-		// Build WHERE clause from user filter tree
-		whereClause, whereArgs := buildWhereFromTree(rootFilter)
-		var args []interface{}
-
-		// Combine time conditions with user filters
-		var allConditions []string
-		allConditions = append(allConditions, timeConditions...)
-		if whereClause != "" {
-			allConditions = append(allConditions, whereClause)
-			args = append(args, whereArgs...)
-		}
-
-		if len(allConditions) > 0 {
-			queryBuilder += " WHERE " + strings.Join(allConditions, " AND ")
-		}
-
-		// Add ORDER BY (use TimeMsField for millisecond precision if available, otherwise TimeField)
-		orderByField := config.TimeField
-		if config.TimeMsField != "" {
-			orderByField = config.TimeMsField
-		}
-		queryBuilder += fmt.Sprintf(" ORDER BY %s", orderByField)
-
-		// Add LIMIT and OFFSET
-		queryBuilder += fmt.Sprintf(" LIMIT %d OFFSET %d", config.WindowSize, offset)
+		queryBuilder, args := buildTableQuery(config, offset, rootFilter, a.state.FromTime, a.state.ToTime)
 
 		log.Debug().
 			Str("query", queryBuilder).
@@ -4608,53 +4225,40 @@ func (a *App) fetchLogsDataCmd(config LogConfig, offset int, rootFilter *FilterN
 		}
 
 		var entries []LogEntry
+		columns := make([]string, len(colTypes))
+		for i, col := range colTypes {
+			columns[i] = col.Name()
+		}
 		levelCounts := make(map[string]int)
 		var firstTime, lastTime time.Time
 
 		for rows.Next() {
 			entry := LogEntry{
-				AllFields: make(map[string]interface{}),
+				Values: make(map[string]interface{}, len(colTypes)),
 			}
 
-			// Prepare scan destinations for all columns
 			scanArgs := make([]interface{}, len(colTypes))
 			fieldValues := make([]interface{}, len(colTypes))
-
-			for i, col := range colTypes {
-				fieldName := col.Name()
-
-				// Assign to struct fields for known columns
-				switch fieldName {
-				case config.TimeField:
-					scanArgs[i] = &entry.Time
-				case config.MessageField:
-					scanArgs[i] = &entry.Message
-				case config.LevelField:
-					scanArgs[i] = &entry.Level
-				default:
-					// Store other fields in AllFields map
-					fieldValues[i] = new(interface{})
-					scanArgs[i] = fieldValues[i]
-				}
+			for i := range colTypes {
+				scanArgs[i] = &fieldValues[i]
 			}
 
 			if err := rows.Scan(scanArgs...); err != nil {
 				return LogsDataMsg{Err: fmt.Errorf("error scanning row: %v", err)}
 			}
 
-			// Populate AllFields map with non-primary fields
-			for i, col := range colTypes {
-				fieldName := col.Name()
-
-				// Skip primary fields (already in struct)
-				switch fieldName {
-				case config.TimeField, config.MessageField, config.LevelField:
-					// Skip - already in struct
-				default:
-					if fieldValues[i] != nil {
-						val := *fieldValues[i].(*interface{})
-						entry.AllFields[fieldName] = val
+			for i, name := range columns {
+				value := fieldValues[i]
+				entry.Values[name] = value
+				switch name {
+				case config.TimeField:
+					if stamp, ok := value.(time.Time); ok {
+						entry.Time = stamp
 					}
+				case config.MessageField:
+					entry.Message = formatFieldValue(value)
+				case config.LevelField:
+					entry.Level = formatFieldValue(value)
 				}
 			}
 
@@ -4680,6 +4284,7 @@ func (a *App) fetchLogsDataCmd(config LogConfig, offset int, rootFilter *FilterN
 		// using LTTB (Largest Triangle Three Buckets) for optimal downsampling
 		return LogsDataMsg{
 			Entries:        entries,
+			Columns:        columns,
 			FirstEntryTime: firstTime,
 			LastEntryTime:  lastTime,
 			TotalRows:      len(entries),
@@ -4692,7 +4297,7 @@ func (a *App) fetchLogsDataCmd(config LogConfig, offset int, rootFilter *FilterN
 // fetchOverviewDataCmd fetches overview sparkline data using time-based bucketing
 func (a *App) fetchOverviewDataCmd(config LogConfig, startTime, endTime time.Time, sparklineWidth int, rootFilter *FilterNode) tea.Cmd {
 	return func() tea.Msg {
-		if startTime.IsZero() || endTime.IsZero() || config.LevelField == "" {
+		if startTime.IsZero() || endTime.IsZero() || config.LevelField == "" || config.TimeField == "" {
 			return OverviewDataMsg{Err: nil} // No data to display
 		}
 
@@ -4727,7 +4332,7 @@ func (a *App) fetchOverviewDataCmd(config LogConfig, startTime, endTime time.Tim
 		startUnixInt := int64(startUnix)
 		endUnixInt := int64(endUnix)
 		whereClause := fmt.Sprintf("toUnixTimestamp(%s) BETWEEN %d AND %d",
-			config.TimeField,
+			quoteCHIdentifier(config.TimeField),
 			startUnixInt,
 			endUnixInt)
 
@@ -4760,9 +4365,9 @@ func (a *App) fetchOverviewDataCmd(config LogConfig, startTime, endTime time.Tim
 			"WHERE %s "+
 			"GROUP BY __level__, bucket_idx "+
 			"ORDER BY __level__, bucket_idx",
-			config.LevelField, config.LevelField, config.LevelField, config.LevelField, config.LevelField,
-			timeFieldForQuery, startUnixInt, intervalSeconds,
-			config.Database, config.Table,
+			quoteCHIdentifier(config.LevelField), quoteCHIdentifier(config.LevelField), quoteCHIdentifier(config.LevelField), quoteCHIdentifier(config.LevelField), quoteCHIdentifier(config.LevelField),
+			quoteCHIdentifier(timeFieldForQuery), startUnixInt, intervalSeconds,
+			quoteCHIdentifier(config.Database), quoteCHIdentifier(config.Table),
 			whereClause,
 		)
 
@@ -4853,201 +4458,4 @@ func (a *App) fetchOverviewDataCmd(config LogConfig, startTime, endTime time.Tim
 			TimeLabels:      timeLabels,
 		}
 	}
-}
-
-// fetchTimeSeriesData queries time-bucketed log counts for sparkline visualization
-func (a *App) fetchTimeSeriesData(config LogConfig, startTime, endTime time.Time, sparklineWidth int, filters []LogFilter) (map[string][]float64, []string) {
-	if startTime.IsZero() || endTime.IsZero() || config.LevelField == "" {
-		return nil, nil
-	}
-
-	// Use sparklineWidth as bucket count - one character per bucket
-	buckets := sparklineWidth
-	if buckets < 20 {
-		buckets = 20
-	}
-	if buckets > 200 {
-		buckets = 200
-	}
-
-	// Calculate interval in seconds
-	timeRange := endTime.Sub(startTime).Seconds()
-	if timeRange <= 0 {
-		return nil, nil
-	}
-	intervalSeconds := int(math.Ceil(timeRange / float64(buckets)))
-	if intervalSeconds < 1 {
-		intervalSeconds = 1
-	}
-
-	// Build WHERE clause with time range and filters
-	whereClause := fmt.Sprintf("%s BETWEEN '%s' AND '%s'",
-		config.TimeField,
-		startTime.Format("2006-01-02 15:04:05"),
-		endTime.Format("2006-01-02 15:04:05"))
-
-	// Create args slice for parameterized query
-	var args []interface{}
-
-	// Add user filters if present
-	if len(filters) > 0 {
-		filterWhere, filterArgs := buildWhereClause(filters)
-		if filterWhere != "" {
-			whereClause = whereClause + " AND (" + filterWhere + ")"
-			args = append(args, filterArgs...)
-		}
-	}
-
-	// Build query using fixed time buckets to ensure all levels have same timestamps and width
-	query := fmt.Sprintf(`
-		SELECT
-			%s as level,
-			toUnixTimestamp(toStartOfInterval(%s, INTERVAL %d SECOND)) as bucket_ts,
-			count() as cnt
-		FROM %s.%s
-		WHERE %s
-		GROUP BY level, bucket_ts
-		ORDER BY level, bucket_ts
-	`,
-		config.LevelField,
-		config.TimeField,
-		intervalSeconds,
-		config.Database,
-		config.Table,
-		whereClause,
-	)
-
-	log.Debug().
-		Str("query", query).
-		Int("buckets", buckets).
-		Int("interval_seconds", intervalSeconds).
-		Int("filter_args_count", len(args)).
-		Msg("Fetching time-series data for sparkline")
-
-	rows, err := a.state.ClickHouse.Query(query, args...)
-	if err != nil {
-		log.Error().Err(err).Msg("Error querying time-series data")
-		return nil, nil
-	}
-	defer func() {
-		if closeErr := rows.Close(); closeErr != nil {
-			log.Error().Err(closeErr).Msg("error closing rows")
-		}
-	}()
-
-	// Parse query results into map[level]map[timestamp]count
-	// Also collect all unique timestamps from the query (these are the ACTUAL buckets from ClickHouse)
-	levelBucketCounts := make(map[string]map[int64]float64)
-	allBucketTimestamps := make(map[int64]bool)
-
-	for rows.Next() {
-		var level string
-		var bucketTs int64
-		var count float64
-
-		if err := rows.Scan(&level, &bucketTs, &count); err != nil {
-			log.Error().Err(err).Msg("Error scanning time-series row")
-			continue
-		}
-
-		levelLower := strings.ToLower(level)
-		originalLevel := levelLower
-
-		// Normalize level aliases to canonical names for consistent sparkline display
-		switch levelLower {
-		case "information", "notice":
-			levelLower = "info"
-		case "warn":
-			levelLower = "warning"
-		case "exception", "critical", "fatal":
-			levelLower = "error"
-		case "trace":
-			levelLower = "debug"
-		}
-
-		// Debug: Show level normalization
-		if originalLevel != levelLower {
-			log.Debug().
-				Str("original_level", level).
-				Str("lowercased", originalLevel).
-				Str("normalized_level", levelLower).
-				Msg(">>> Sparkline level normalization applied")
-		}
-
-		if levelBucketCounts[levelLower] == nil {
-			levelBucketCounts[levelLower] = make(map[int64]float64)
-		}
-		levelBucketCounts[levelLower][bucketTs] = count
-		allBucketTimestamps[bucketTs] = true // Track all unique timestamps
-	}
-
-	// Convert unique timestamps to sorted slice - these are the ACTUAL buckets from the query
-	actualBuckets := make([]int64, 0, len(allBucketTimestamps))
-	for ts := range allBucketTimestamps {
-		actualBuckets = append(actualBuckets, ts)
-	}
-	// Sort timestamps
-	sort.Slice(actualBuckets, func(i, j int) bool {
-		return actualBuckets[i] < actualBuckets[j]
-	})
-
-	log.Debug().
-		Int("actual_buckets_count", len(actualBuckets)).
-		Int("requested_buckets", buckets).
-		Msg(">>> Using actual bucket timestamps from query")
-
-	// Build aligned time series for each level using ACTUAL bucket timestamps
-	levelTimeSeries := make(map[string][]float64)
-	for level, bucketCounts := range levelBucketCounts {
-		values := make([]float64, len(actualBuckets))
-		for i, ts := range actualBuckets {
-			if count, exists := bucketCounts[ts]; exists {
-				values[i] = count
-			}
-			// else: values[i] = 0 (default for float64)
-		}
-		levelTimeSeries[level] = values
-
-		log.Debug().
-			Str("level", level).
-			Int("data_points", len(values)).
-			Int("bucketCounts_size", len(bucketCounts)).
-			Msg(">>> Built aligned time series for level")
-	}
-
-	if err := rows.Err(); err != nil {
-		log.Error().Err(err).Msg("Error reading time-series rows")
-		return nil, nil
-	}
-
-	// Generate time labels from actual bucket timestamps
-	timeLabels := make([]string, len(actualBuckets))
-	for i, ts := range actualBuckets {
-		t := time.Unix(ts, 0)
-		timeLabels[i] = t.Format("15:04:05")
-	}
-
-	// Debug: Check data before returning
-	debugSample := make(map[string]interface{})
-	for level, values := range levelTimeSeries {
-		nonZero := 0
-		for _, v := range values {
-			if v > 0 {
-				nonZero++
-			}
-		}
-		debugSample[level] = map[string]int{
-			"total":    len(values),
-			"non_zero": nonZero,
-		}
-	}
-
-	log.Debug().
-		Int("levels_count", len(levelTimeSeries)).
-		Int("bucket_count", len(actualBuckets)).
-		Int("interval_seconds", intervalSeconds).
-		Interface("data_before_return", debugSample).
-		Msg(">>> Time-series data BEFORE RETURN from fetchTimeSeriesData")
-
-	return levelTimeSeries, timeLabels
 }

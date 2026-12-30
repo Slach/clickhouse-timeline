@@ -58,7 +58,6 @@ type ChatEvent struct {
 // ExpertAgent manages LLM interactions with skills and ClickHouse tools.
 type ExpertAgent struct {
 	llm            gollm.LLM
-	skills         []Skill
 	chClient       *client.Client
 	history        []ChatMessage
 	cfg            config.ExpertConfig
@@ -137,7 +136,7 @@ func resolveGollmLogLevel(cfg config.ExpertConfig) gollm.LogLevel {
 }
 
 // NewExpertAgent creates a new expert agent with the given configuration.
-func NewExpertAgent(cfg config.ExpertConfig, skills []Skill, chClient *client.Client) (*ExpertAgent, error) {
+func NewExpertAgent(cfg config.ExpertConfig, chClient *client.Client) (*ExpertAgent, error) {
 	cfg.ExpertDefaults()
 
 	apiKey := cfg.ResolveAPIKey()
@@ -164,7 +163,6 @@ func NewExpertAgent(cfg config.ExpertConfig, skills []Skill, chClient *client.Cl
 
 	return &ExpertAgent{
 		llm:      llm,
-		skills:   skills,
 		chClient: chClient,
 		cfg:      cfg,
 	}, nil
@@ -175,11 +173,6 @@ func (a *ExpertAgent) Provider() string { return a.cfg.Provider }
 
 // Model returns the configured LLM model name.
 func (a *ExpertAgent) Model() string { return a.cfg.Model }
-
-// SetSkills updates the agent's available skills.
-func (a *ExpertAgent) SetSkills(skills []Skill) {
-	a.skills = skills
-}
 
 // SetClickHouseClient sets or updates the ClickHouse client.
 func (a *ExpertAgent) SetClickHouseClient(c *client.Client) {
@@ -212,8 +205,8 @@ func (a *ExpertAgent) ChatWithProgress(ctx context.Context, userMsg string, skil
 type openAIResponse struct {
 	Choices []struct {
 		Message struct {
-			Content          string           `json:"content"`
-			Reasoning        string           `json:"reasoning"`
+			Content          string `json:"content"`
+			Reasoning        string `json:"reasoning"`
 			ReasoningDetails []struct {
 				Format string `json:"format"`
 				Index  int    `json:"index"`

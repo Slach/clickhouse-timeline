@@ -1,8 +1,8 @@
 package tui
 
 import (
-	"github.com/Slach/clickhouse-timeline/pkg/tui/widgets"
 	tea "charm.land/bubbletea/v2"
+	"github.com/Slach/clickhouse-timeline/pkg/tui/widgets"
 )
 
 // getCategorySQL returns the SQL expression for the given categoryType

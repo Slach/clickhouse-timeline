@@ -106,7 +106,7 @@ func NewRootCommand(cli *types.CLI, version string) *cobra.Command {
 
 	logsCmd := &cobra.Command{
 		Use:   "logs",
-		Short: "Start in logs mode (text_log, error_log, query_log, query_thread_log)",
+		Short: "Explore any ClickHouse table",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return RunSubCommand(cli, version, cmd, args)
 		},

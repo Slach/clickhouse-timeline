@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Slach/clickhouse-timeline/pkg/tui/widgets"
 	tea "charm.land/bubbletea/v2"
+	"github.com/Slach/clickhouse-timeline/pkg/tui/widgets"
 	"github.com/rs/zerolog/log"
 )
 

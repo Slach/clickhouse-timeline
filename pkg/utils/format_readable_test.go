@@ -44,6 +44,8 @@ func TestFormatReadable(t *testing.T) {
 
 		// Edge cases
 		{"negative_value", -1500, 1, "-1.5K"},
+		{"negative_million", -2500000, 1, "-2.5M"},
+		{"negative_billion", -2500000000, 1, "-2.5G"},
 		{"very_small_positive", 0.001, 1, "0.0"},
 		{"very_small_negative", -0.001, 1, "-0.0"},
 	}
@@ -71,6 +73,7 @@ func TestFormatReadableBoundaries(t *testing.T) {
 		{1000000001, "1.0G", "just over 1 billion"},
 
 		{999999, "999.9K", "just under 1 million"},
+		{999949, "999.9K", "near but below rounding boundary for 1 million"},
 		{1000000, "1.0M", "exactly 1 million"},
 		{1000001, "1.0M", "just over 1 million"},
 

@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Slach/clickhouse-timeline/pkg/tui/widgets"
 	tea "charm.land/bubbletea/v2"
+	"github.com/Slach/clickhouse-timeline/pkg/tui/widgets"
 )
 
 type memoryRow struct {

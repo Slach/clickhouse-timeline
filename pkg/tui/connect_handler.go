@@ -3,10 +3,10 @@ package tui
 import (
 	"fmt"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/Slach/clickhouse-timeline/pkg/client"
 	"github.com/Slach/clickhouse-timeline/pkg/config"
 	"github.com/Slach/clickhouse-timeline/pkg/tui/widgets"
-	tea "charm.land/bubbletea/v2"
 	"github.com/rs/zerolog/log"
 )
 
@@ -28,7 +28,6 @@ type connectSelector struct {
 	list       widgets.FilteredList
 	contexts   []config.Context
 	connecting bool
-	err        error
 }
 
 func newConnectSelector(contexts []config.Context, width, height int) connectSelector {
@@ -93,9 +92,6 @@ func (m connectSelector) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m connectSelector) View() tea.View {
 	if m.connecting {
 		return tea.NewView(m.list.View() + "\n\nConnecting to ClickHouse...")
-	}
-	if m.err != nil {
-		return tea.NewView(m.list.View() + fmt.Sprintf("\n\nError: %v\nPress ESC to go back", m.err))
 	}
 	return tea.NewView(m.list.View())
 }

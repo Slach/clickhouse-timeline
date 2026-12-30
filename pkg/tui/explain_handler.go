@@ -5,12 +5,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Slach/clickhouse-timeline/pkg/tui/widgets"
-	"github.com/Slach/clickhouse-timeline/pkg/utils"
 	"charm.land/bubbles/v2/textinput"
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/Slach/clickhouse-timeline/pkg/tui/widgets"
+	"github.com/Slach/clickhouse-timeline/pkg/utils"
 	"github.com/rs/zerolog/log"
 )
 
@@ -90,25 +90,23 @@ type explainViewer struct {
 	selectedPercentile int // 0=p50, 1=p90, 2=p99, -1=back
 
 	// Results
-	queryText      string
-	duration       float64
-	explainPlan    viewport.Model
-	explainPipe    viewport.Model
-	explainEst     viewport.Model
-	explainPretty  viewport.Model
-	hasPrettyPlan  bool
-	focusedResult  int // 0=plan, 1=pipe, 2=est, 3=pretty
+	queryText     string
+	duration      float64
+	explainPlan   viewport.Model
+	explainPipe   viewport.Model
+	explainEst    viewport.Model
+	explainPretty viewport.Model
+	hasPrettyPlan bool
+	focusedResult int // 0=plan, 1=pipe, 2=est, 3=pretty
 
-	loading      bool
-	err          error
-	fromTime     time.Time
-	toTime       time.Time
-	cluster      string
-	categoryType CategoryType
-	prefillHash  string
-	width        int
-	height       int
-	focusedItem  int // Which UI element is focused: 0=hash, 1=tables, 2=kinds, 3=show button, 4=cancel button
+	loading     bool
+	err         error
+	fromTime    time.Time
+	toTime      time.Time
+	cluster     string
+	width       int
+	height      int
+	focusedItem int // Which UI element is focused: 0=hash, 1=tables, 2=kinds, 3=show button, 4=cancel button
 
 	// Command function references (set by App)
 	searchQueriesFn      func(explainViewer) tea.Cmd
@@ -116,7 +114,7 @@ type explainViewer struct {
 	loadExplainResultsFn func(string, float64, time.Time, time.Time, string) tea.Cmd
 }
 
-func newExplainViewer(categoryType CategoryType, prefillHash string, fromTime, toTime time.Time, cluster string, width, height int) explainViewer {
+func newExplainViewer(prefillHash string, fromTime, toTime time.Time, cluster string, width, height int) explainViewer {
 	// Hash input
 	hashInput := textinput.New()
 	hashInput.Placeholder = "normalized_query_hash (optional)"
@@ -173,8 +171,6 @@ func newExplainViewer(categoryType CategoryType, prefillHash string, fromTime, t
 		fromTime:           fromTime,
 		toTime:             toTime,
 		cluster:            cluster,
-		categoryType:       categoryType,
-		prefillHash:        prefillHash,
 		width:              width,
 		height:             height,
 		focusedItem:        0,
@@ -1015,7 +1011,7 @@ func (a *App) ShowExplain(categoryType CategoryType, categoryValue string, fromT
 	}
 
 	// Create and show viewer
-	viewer := newExplainViewer(categoryType, prefillHash, fromTime, toTime, cluster, a.width, a.height)
+	viewer := newExplainViewer(prefillHash, fromTime, toTime, cluster, a.width, a.height)
 
 	// Wire up command functions
 	viewer.searchQueriesFn = a.searchExplainQueriesCmd
@@ -1189,6 +1185,29 @@ func (a *App) loadExplainPercentilesCmd(hash, query string, fromTime, toTime tim
 	}
 }
 
+// queryExplainText reads the single text column returned by a plan or pipeline query.
+func (a *App) queryExplainText(query string) string {
+	rows, err := a.state.ClickHouse.Query(query)
+	if err != nil {
+		return fmt.Sprintf("Error: %v", err)
+	}
+	defer rows.Close()
+
+	var result strings.Builder
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			return fmt.Sprintf("Error: %v", err)
+		}
+		result.WriteString(line)
+		result.WriteString("\n")
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Sprintf("Error: %v", err)
+	}
+	return result.String()
+}
+
 // loadExplainResultsCmd loads EXPLAIN results for a query
 func (a *App) loadExplainResultsCmd(hash string, threshold float64, fromTime, toTime time.Time, cluster string) tea.Cmd {
 	return func() tea.Msg {
@@ -1224,32 +1243,10 @@ func (a *App) loadExplainResultsCmd(hash string, threshold float64, fromTime, to
 		usePretty := a.state.CHVersionAtLeast(26, 4)
 
 		// Run EXPLAIN PLAN
-		var explainPlan strings.Builder
-		if rows1, err1 := a.state.ClickHouse.Query(explain1); err1 == nil {
-			for rows1.Next() {
-				var s string
-				_ = rows1.Scan(&s)
-				explainPlan.WriteString(s)
-				explainPlan.WriteString("\n")
-			}
-			rows1.Close()
-		} else {
-			explainPlan.WriteString(fmt.Sprintf("Error: %v", err1))
-		}
+		explainPlan := a.queryExplainText(explain1)
 
 		// Run EXPLAIN PIPELINE
-		var explainPipe strings.Builder
-		if rows2, err2 := a.state.ClickHouse.Query(explain2); err2 == nil {
-			for rows2.Next() {
-				var s string
-				_ = rows2.Scan(&s)
-				explainPipe.WriteString(s)
-				explainPipe.WriteString("\n")
-			}
-			rows2.Close()
-		} else {
-			explainPipe.WriteString(fmt.Sprintf("Error: %v", err2))
-		}
+		explainPipe := a.queryExplainText(explain2)
 
 		// Run EXPLAIN ESTIMATE
 		var explainEst strings.Builder
@@ -1341,26 +1338,15 @@ func (a *App) loadExplainResultsCmd(hash string, threshold float64, fromTime, to
 		var explainPrettyStr string
 		if usePretty {
 			explain4 := fmt.Sprintf("EXPLAIN PLAN pretty=1 %s", queryText)
-			var explainPrettySB strings.Builder
-			if rows4, err4 := a.state.ClickHouse.Query(explain4); err4 == nil {
-				for rows4.Next() {
-					var s string
-					_ = rows4.Scan(&s)
-					explainPrettySB.WriteString(s)
-					explainPrettySB.WriteString("\n")
-				}
-				rows4.Close()
-			} else {
-				explainPrettySB.WriteString(fmt.Sprintf("Error: %v", err4))
-			}
-			explainPrettyStr = explainPrettySB.String()
+			explainPrettySB := a.queryExplainText(explain4)
+			explainPrettyStr = explainPrettySB
 		}
 
 		return ExplainResultsMsg{
 			QueryText:     queryText,
 			Duration:      duration,
-			ExplainPlan:   explainPlan.String(),
-			ExplainPipe:   explainPipe.String(),
+			ExplainPlan:   explainPlan,
+			ExplainPipe:   explainPipe,
 			ExplainEst:    explainEst.String(),
 			ExplainPretty: explainPrettyStr,
 		}

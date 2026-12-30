@@ -7,10 +7,11 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	_ "time/tzdata"
 )
@@ -163,11 +164,7 @@ func main() {
 
 	// For consistent output, sort the keys.
 	log.Println("Sorting keys for consistent output...")
-	var keys []string
-	for k := range mapping {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
+	keys := slices.Sorted(maps.Keys(mapping))
 
 	// Write the mapping entries.
 	log.Println("Writing mapping entries...")

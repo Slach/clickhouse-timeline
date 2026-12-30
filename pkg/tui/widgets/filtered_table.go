@@ -50,7 +50,6 @@ type FilteredTable struct {
 	height       int
 	onSelect     func(selectedRow Row)
 	maxCellWidth int
-	pageSize     int
 	showHelp     bool // Whether to show help footer
 }
 
@@ -59,7 +58,7 @@ func NewFilteredTable(title string, headers []string, width, height int) Filtere
 	// Create columns with equal widths
 	// Account for table borders: 2 for left/right borders + (n-1) for column separators
 	// Also subtract some padding for safety
-	borderOverhead := 2 + (len(headers)-1) + 4
+	borderOverhead := 2 + (len(headers) - 1) + 4
 	availableWidth := width - borderOverhead
 	if availableWidth < len(headers)*10 {
 		availableWidth = len(headers) * 10
@@ -152,6 +151,32 @@ func (m *FilteredTable) SetShowHelp(show bool) {
 	m.showHelp = show
 }
 
+// SetColumns replaces the visible columns while keeping the current row set and search.
+func (m *FilteredTable) SetColumns(headers []string, widths []int, selected ...int) {
+	columns := make([]table.Column, len(headers))
+	for i, header := range headers {
+		width := 5
+		if i < len(widths) && widths[i] > width {
+			width = widths[i]
+		}
+		title := header
+		if len(selected) > 0 && selected[0] == i {
+			title = "▸" + header
+		}
+		columns[i] = table.Column{Title: title, Width: width}
+	}
+	m.headers = append([]string(nil), headers...)
+	cursor := m.table.Cursor()
+	// Bubble Table renders existing rows immediately in SetColumns. Clear rows
+	// first because the old rows can have more cells than the new column set.
+	m.table.SetRows(nil)
+	m.table.SetColumns(columns)
+	m.applyFilter(m.filterInput.Value())
+	if len(m.filteredRows) > 0 && cursor >= 0 {
+		m.table.SetCursor(min(cursor, len(m.filteredRows)-1))
+	}
+}
+
 // SetSize updates the dimensions
 func (m *FilteredTable) SetSize(width, height int) {
 	m.width = width
@@ -219,8 +244,7 @@ func (m *FilteredTable) AddRow(rowData map[string]string) {
 // SetRows sets all rows at once (more efficient than AddRow for bulk operations)
 func (m *FilteredTable) SetRows(rows []Row) {
 	m.allRows = rows
-	m.filteredRows = rows
-	m.table.SetRows(m.rowsToTableRows(rows))
+	m.applyFilter(m.filterInput.Value())
 }
 
 // ClearRows clears all rows
@@ -374,6 +398,9 @@ func (m *FilteredTable) applyFilter(filter string) {
 		// Reset to all rows
 		m.filteredRows = m.allRows
 		m.table.SetRows(m.rowsToTableRows(m.allRows))
+		if len(m.allRows) > 0 && m.table.Cursor() < 0 {
+			m.table.SetCursor(0)
+		}
 		return
 	}
 
@@ -399,6 +426,9 @@ func (m *FilteredTable) applyFilter(filter string) {
 
 	m.filteredRows = filtered
 	m.table.SetRows(m.rowsToTableRows(filtered))
+	if len(filtered) > 0 && m.table.Cursor() < 0 {
+		m.table.SetCursor(0)
+	}
 }
 
 // optimizeText truncates text to prevent excessive processing

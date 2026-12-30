@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Slach/clickhouse-timeline/pkg/timezone"
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/Slach/clickhouse-timeline/pkg/timezone"
 	"github.com/rs/zerolog/log"
 )
 
@@ -56,8 +56,6 @@ type heatmapViewer struct {
 	viewport viewport.Model
 	loading  bool
 	err      error
-	width    int
-	height   int
 
 	// Heatmap data
 	timestamps   []time.Time
@@ -78,33 +76,24 @@ type heatmapViewer struct {
 	actionMenuIdx  int
 	actionMenuOpts []string
 
-	// Scroll position
-	scrollX int
-	scrollY int
-
 	// Context for actions
 	categoryType  CategoryType
-	categoryValue string
 	fromTime      time.Time
 	toTime        time.Time
-	cluster       string
 	scaleType     ScaleType
 	heatmapMetric HeatmapMetric
 }
 
-func newHeatmapViewer(categoryType CategoryType, fromTime, toTime time.Time, cluster string, scaleType ScaleType, metric HeatmapMetric, width, height int) heatmapViewer {
+func newHeatmapViewer(categoryType CategoryType, fromTime, toTime time.Time, scaleType ScaleType, metric HeatmapMetric, width, height int) heatmapViewer {
 	vp := viewport.New(viewport.WithWidth(width-4), viewport.WithHeight(height-8))
 	vp.SetContent("Loading heatmap data...")
 
 	return heatmapViewer{
 		viewport:      vp,
 		loading:       true,
-		width:         width,
-		height:        height,
 		categoryType:  categoryType,
 		fromTime:      fromTime,
 		toTime:        toTime,
-		cluster:       cluster,
 		scaleType:     scaleType,
 		heatmapMetric: metric,
 		selectedRow:   1, // Start at first data row, not header
@@ -303,14 +292,7 @@ func (m heatmapViewer) View() tea.View {
 	} else if m.selectedRow == 0 && m.selectedCol > 0 && m.selectedCol <= len(m.timestamps) {
 		// Header row with specific column - all categories for this time
 		timestamp := m.timestamps[m.selectedCol-1]
-		var timeText string
-		if m.interval == "1 MINUTE" || m.interval == "10 MINUTE" {
-			timeText = timestamp.In(m.tzLocation).Format("15:04:05")
-		} else if m.interval == "1 HOUR" {
-			timeText = timestamp.In(m.tzLocation).Format("15:00:00")
-		} else {
-			timeText = timestamp.In(m.tzLocation).Format("2006-01-02 15:04:05")
-		}
+		timeText := m.formatSelectedTime(timestamp)
 		selectionInfo = fmt.Sprintf(" | Selected Column: %s (all categories)", timeText)
 	} else if m.selectedCol == 0 && m.selectedRow > 0 && m.selectedRow <= len(m.categories) {
 		// Category label - this category for all times
@@ -320,14 +302,7 @@ func (m heatmapViewer) View() tea.View {
 		// Both row and column selected (specific cell)
 		category := m.categories[m.selectedRow-1]
 		timestamp := m.timestamps[m.selectedCol-1]
-		var timeText string
-		if m.interval == "1 MINUTE" || m.interval == "10 MINUTE" {
-			timeText = timestamp.In(m.tzLocation).Format("15:04:05")
-		} else if m.interval == "1 HOUR" {
-			timeText = timestamp.In(m.tzLocation).Format("15:00:00")
-		} else {
-			timeText = timestamp.In(m.tzLocation).Format("2006-01-02 15:04:05")
-		}
+		timeText := m.formatSelectedTime(timestamp)
 
 		// Show value if available
 		if value, exists := m.valueMap[category][timestamp]; exists {
@@ -361,6 +336,19 @@ func (m heatmapViewer) View() tea.View {
 	)
 
 	return tea.NewView(content)
+}
+
+// formatSelectedTime uses the same interval label for a header column and a cell.
+func (m heatmapViewer) formatSelectedTime(timestamp time.Time) string {
+	local := timestamp.In(m.tzLocation)
+	switch m.interval {
+	case "1 MINUTE", "10 MINUTE":
+		return local.Format("15:04:05")
+	case "1 HOUR":
+		return local.Format("15:00:00")
+	default:
+		return local.Format("2006-01-02 15:04:05")
+	}
 }
 
 // renderHeatmapHeader renders the fixed header row (outside viewport)
@@ -841,7 +829,6 @@ func (a *App) ShowHeatmap() tea.Cmd {
 		a.categoryType,
 		a.state.FromTime,
 		a.state.ToTime,
-		a.cluster,
 		a.scaleType,
 		a.heatmapMetric,
 		a.width,

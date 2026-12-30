@@ -17,7 +17,6 @@ type FilteredList struct {
 	title       string
 	allItems    []list.Item
 	width       int
-	height      int
 	onSelect    func(selectedIndex int, selectedItem list.Item)
 }
 
@@ -59,7 +58,6 @@ func NewFilteredList(title string, items []string, width, height int) FilteredLi
 		title:       title,
 		allItems:    listItems,
 		width:       width,
-		height:      height,
 	}
 }
 
@@ -71,7 +69,6 @@ func (m *FilteredList) SetOnSelect(callback func(selectedIndex int, selectedItem
 // SetSize updates the dimensions
 func (m *FilteredList) SetSize(width, height int) {
 	m.width = width
-	m.height = height
 	m.list.SetSize(width, height-3)
 }
 

@@ -45,9 +45,6 @@ func (f *Frame) AddStack(stack []string, count int) {
 // FocusedFrame represents a frame that currently has focus
 type FocusedFrame struct {
 	frame *Frame
-	x     int
-	y     int
-	width int
 	stack []string // Full stack from root to this frame
 }
 
@@ -448,22 +445,21 @@ func (m flamegraphViewer) renderStackTraceDetails() string {
 func (m flamegraphViewer) buildFramesList() []*FocusedFrame {
 	var frames []*FocusedFrame
 
-	var traverse func(frame *Frame, depth int, stack []string)
-	traverse = func(frame *Frame, depth int, stack []string) {
+	var traverse func(frame *Frame, stack []string)
+	traverse = func(frame *Frame, stack []string) {
 		currentStack := append(stack, frame.Name)
 		frames = append(frames, &FocusedFrame{
 			frame: frame,
-			y:     depth,
 			stack: currentStack,
 		})
 		for _, child := range frame.Children {
-			traverse(child, depth+1, currentStack)
+			traverse(child, currentStack)
 		}
 	}
 
 	if m.root != nil {
 		for _, child := range m.root.Children {
-			traverse(child, 0, []string{})
+			traverse(child, nil)
 		}
 	}
 

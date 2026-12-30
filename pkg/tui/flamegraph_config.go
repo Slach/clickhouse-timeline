@@ -40,8 +40,6 @@ type flamegraphConfigForm struct {
 	categoryIdx    int
 	traceIdx       int
 	selectedButton int // 0=Show flamegraph, 1=Cancel
-	width          int
-	height         int
 }
 
 var categoryOptions = []string{
@@ -58,7 +56,7 @@ var traceOptions = []string{
 	string(TraceMemorySample),
 }
 
-func newFlamegraphConfigForm(categoryType CategoryType, categoryValue string, traceType TraceType, fromTime, toTime time.Time, width, height int) flamegraphConfigForm {
+func newFlamegraphConfigForm(categoryType CategoryType, categoryValue string, traceType TraceType, fromTime, toTime time.Time) flamegraphConfigForm {
 	valueInput := textinput.New()
 	valueInput.Placeholder = "category value"
 	valueInput.SetWidth(40)
@@ -99,8 +97,6 @@ func newFlamegraphConfigForm(categoryType CategoryType, categoryValue string, tr
 		categoryIdx:    categoryIdx,
 		traceIdx:       traceIdx,
 		selectedButton: 0, // Default to "Show flamegraph" button
-		width:          width,
-		height:         height,
 	}
 }
 
@@ -347,7 +343,7 @@ func (a *App) ShowFlamegraphForm(params ...FlamegraphParams) {
 		}
 	}
 
-	form := newFlamegraphConfigForm(categoryType, categoryValue, traceType, fromTime, toTime, a.width, a.height)
+	form := newFlamegraphConfigForm(categoryType, categoryValue, traceType, fromTime, toTime)
 	a.flamegraphHandler = form
 	a.currentPage = pageFlamegraph
 }

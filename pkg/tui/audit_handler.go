@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Slach/clickhouse-timeline/pkg/tui/widgets"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/Slach/clickhouse-timeline/pkg/tui/widgets"
 	"github.com/rs/zerolog/log"
 )
 
@@ -43,9 +43,6 @@ type auditViewer struct {
 	progress       string
 	currentStep    int
 	totalSteps     int
-	err            error
-	width          int
-	height         int
 	showDetails    bool
 	selectedResult AuditResult
 }
@@ -63,8 +60,6 @@ func newAuditViewer(width, height int) auditViewer {
 		running:    true,
 		progress:   "Initializing audit...",
 		totalSteps: 15, // Number of check functions
-		width:      width,
-		height:     height,
 	}
 }
 
@@ -85,7 +80,7 @@ func (m auditViewer) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case AuditResultsMsg:
 		m.running = false
 		if msg.Err != nil {
-			m.err = msg.Err
+			m.progress = fmt.Sprintf("Audit failed: %v", msg.Err)
 			return m, nil
 		}
 
@@ -654,6 +649,9 @@ func (a *App) checkDependencies() []AuditResult {
 					Values:   values,
 				})
 			}
+		}
+		if err := rows.Err(); err != nil {
+			log.Error().Err(err).Msg("Failed to read dependency results")
 		}
 	}
 

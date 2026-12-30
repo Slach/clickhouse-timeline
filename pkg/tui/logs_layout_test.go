@@ -2,7 +2,8 @@ package tui
 
 import (
 	"testing"
-	"time"
+
+	tea "charm.land/bubbletea/v2"
 )
 
 // TestLogsTableHeightCalculation verifies proper table height calculation
@@ -74,67 +75,15 @@ func TestLogsTableHeightCalculation(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			// Simulate the calculation based on overview mode
-			var uiOverhead int
+			config := LogConfig{WindowSize: 1000}
 			if tc.overviewMode {
-				// Overview visible: title (1) + overview with borders (7-8 typical) = 8-9 total
-				uiOverhead = 9
-			} else {
-				// Overview hidden: title only
-				uiOverhead = 1
+				config.TimeField = "event_time"
+				config.LevelField = "level"
 			}
-
-			tableHeight := tc.screenHeight - uiOverhead
-			if tableHeight < 5 {
-				tableHeight = 5
-			}
-
-			if tableHeight != tc.expectedTableHeight {
-				t.Errorf("%s: Expected table height %d, got %d (screenHeight=%d, overhead=%d, overviewMode=%v)",
-					tc.description, tc.expectedTableHeight, tableHeight, tc.screenHeight, uiOverhead, tc.overviewMode)
-			}
-		})
-	}
-}
-
-// TestLogsUIOverheadBreakdown verifies the UI overhead calculation
-func TestLogsUIOverheadBreakdown(t *testing.T) {
-	testCases := []struct {
-		name         string
-		overviewMode bool
-		expected     int
-		breakdown    string
-	}{
-		{
-			name:         "overview_visible",
-			overviewMode: true,
-			expected:     9,
-			breakdown:    "Title (1) + Overview with borders (7-8 typical)",
-		},
-		{
-			name:         "overview_hidden",
-			overviewMode: false,
-			expected:     1,
-			breakdown:    "Title only (1)",
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			var actual int
-			if tc.overviewMode {
-				// Overview visible: title + overview box
-				// Overview box: top border + bar chart + Timeline header + 3-4 sparklines + bottom border
-				// Note: actual size varies with content, typically 7-8 lines for overview + 1 for title = 8-9 total
-				actual = 1 + 8 // title + typical overview
-			} else {
-				// Overview hidden: title only
-				actual = 1
-			}
-
-			if actual != tc.expected {
-				t.Errorf("UI overhead calculation incorrect for %s. Expected %d, got %d. Breakdown: %s",
-					tc.name, tc.expected, actual, tc.breakdown)
+			viewer := newLogsViewer(config, 160, tc.screenHeight)
+			viewer.Update(tea.WindowSizeMsg{Width: 160, Height: tc.screenHeight})
+			if viewer.tableHeight != tc.expectedTableHeight {
+				t.Errorf("%s: table height = %d, want %d", tc.description, viewer.tableHeight, tc.expectedTableHeight)
 			}
 		})
 	}
@@ -142,41 +91,37 @@ func TestLogsUIOverheadBreakdown(t *testing.T) {
 
 // TestLogsViewStructure verifies the view structure
 func TestLogsViewStructure(t *testing.T) {
-	now := time.Now()
-
 	testCases := []struct {
-		name            string
-		overviewMode    bool
-		expectOverview  bool
-		expectTimeline  bool
+		name           string
+		overviewMode   bool
+		expectOverview bool
+		expectTimeline bool
 	}{
 		{
-			name:            "with_overview",
-			overviewMode:    true,
-			expectOverview:  true,
-			expectTimeline:  true,
+			name:           "with_overview",
+			overviewMode:   true,
+			expectOverview: true,
+			expectTimeline: true,
 		},
 		{
-			name:            "without_overview",
-			overviewMode:    false,
-			expectOverview:  false,
-			expectTimeline:  false,
+			name:           "without_overview",
+			overviewMode:   false,
+			expectOverview: false,
+			expectTimeline: false,
 		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			viewer := logsViewer{
-				width:   160,
-				height:  40,
-				loading: false,
+				width:     160,
+				height:    40,
+				loading:   false,
 				totalRows: 100,
 				levelCounts: map[string]int{
 					"error": 10,
 					"info":  90,
 				},
-				firstEntryTime: now,
-				lastEntryTime:  now,
 				config: LogConfig{
 					WindowSize: 1000,
 				},
@@ -184,15 +129,15 @@ func TestLogsViewStructure(t *testing.T) {
 					"error": {1, 2, 3, 4, 5},
 					"info":  {10, 15, 20, 25, 30},
 				},
-				timeLabels: []string{"12:00", "12:05", "12:10", "12:15", "12:20"},
+				timeLabels:   []string{"12:00", "12:05", "12:10", "12:15", "12:20"},
 				overviewMode: tc.overviewMode,
 			}
 
 			view := viewer.View().Content
 
 			// Check that header is always present
-			if !contains(view, "Log Entries | Page") {
-				t.Error("Header line 'Log Entries | Page' should be present in view")
+			if !contains(view, "Page 1 | 0 rows") {
+				t.Error("Table page and row count should be present in view")
 			}
 
 			// Check that Timeline is present only when overview mode is active
