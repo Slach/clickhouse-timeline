@@ -341,9 +341,10 @@ func (m *expertViewer) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.MouseWheelMsg:
 		// Handle mouse wheel scrolling
-		if msg.Button == tea.MouseWheelUp {
+		switch msg.Button {
+		case tea.MouseWheelUp:
 			m.viewport.ScrollUp(3)
-		} else if msg.Button == tea.MouseWheelDown {
+		case tea.MouseWheelDown:
 			m.viewport.ScrollDown(3)
 		}
 		return m, nil
@@ -496,10 +497,7 @@ func (m *expertViewer) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.viewport.SetHeight(msg.Height - 8)
 		m.input.SetWidth(msg.Width - 4)
 		// Recreate markdown renderer with new width
-		mdWidth := msg.Width - 2
-		if mdWidth < 40 {
-			mdWidth = 40
-		}
+		mdWidth := max(msg.Width - 2, 40)
 		if renderer, err := glamour.NewTermRenderer(
 			glamour.WithStandardStyle("dark"),
 			glamour.WithWordWrap(mdWidth),
@@ -796,7 +794,7 @@ func (m *expertViewer) renderChat() string {
 				}
 			}
 			if isFocused {
-				for _, line := range strings.Split(block.String(), "\n") {
+				for line := range strings.SplitSeq(block.String(), "\n") {
 					b.WriteString(expertFocusedBlockStyle.Width(m.width-4).Render(line) + "\n")
 				}
 			} else {
@@ -829,7 +827,7 @@ func (m *expertViewer) renderChat() string {
 				fmt.Fprintf(&block, "%s", expertToolResultStyle.Render("     "+preview))
 			}
 			if isFocused {
-				for _, line := range strings.Split(block.String(), "\n") {
+				for line := range strings.SplitSeq(block.String(), "\n") {
 					b.WriteString(expertFocusedBlockStyle.Width(m.width-4).Render(line) + "\n")
 				}
 			} else {
@@ -864,7 +862,7 @@ func (m *expertViewer) renderChat() string {
 				fmt.Fprintf(&block, "%s", style.Render(fmt.Sprintf("  %s Reasoning (%d tokens) -- %s", icon, tokens, preview)))
 			}
 			if isFocused {
-				for _, line := range strings.Split(block.String(), "\n") {
+				for line := range strings.SplitSeq(block.String(), "\n") {
 					b.WriteString(expertFocusedBlockStyle.Width(m.width-4).Render(line) + "\n")
 				}
 			} else {
