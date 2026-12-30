@@ -300,7 +300,7 @@ FROM (
 
 ## Requirements
 
-- Go 1.24 or later
+- Go 1.27.5 or later
 - ClickHouse server with system tables enabled
 - Terminal with color support for best experience
 
