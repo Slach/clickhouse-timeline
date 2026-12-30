@@ -1,5 +1,4 @@
 .aider*
-.coding*
 .idea/
 .vscode/
 .gigaide/
@@ -7,6 +6,8 @@
 .qwen/
 .vtcode/
 .bg-shell/
+.omc/
+.agents/
 .coding-aider-plans
 build/
 AGENTS.md

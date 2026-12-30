@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env bash
+#!/usr/bin/env bash
 
 METRIC_QUERY=$(cat <<EOT
 WITH
