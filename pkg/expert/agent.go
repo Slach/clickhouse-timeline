@@ -58,7 +58,7 @@ type ChatEvent struct {
 // ExpertAgent manages LLM interactions with skills and ClickHouse tools.
 type ExpertAgent struct {
 	llm            gollm.LLM
-	chClient       *client.Client
+	getClickHouseClient func() *client.Client
 	history        []ChatMessage
 	cfg            config.ExpertConfig
 	activeSkillDir string // path to current skill directory for read_skill_sql
@@ -136,7 +136,7 @@ func resolveGollmLogLevel(cfg config.ExpertConfig) gollm.LogLevel {
 }
 
 // NewExpertAgent creates a new expert agent with the given configuration.
-func NewExpertAgent(cfg config.ExpertConfig, chClient *client.Client) (*ExpertAgent, error) {
+func NewExpertAgent(cfg config.ExpertConfig, getClickHouseClient func() *client.Client) (*ExpertAgent, error) {
 	cfg.ExpertDefaults()
 
 	apiKey := cfg.ResolveAPIKey()
@@ -163,7 +163,7 @@ func NewExpertAgent(cfg config.ExpertConfig, chClient *client.Client) (*ExpertAg
 
 	return &ExpertAgent{
 		llm:      llm,
-		chClient: chClient,
+		getClickHouseClient: getClickHouseClient,
 		cfg:      cfg,
 	}, nil
 }
@@ -173,11 +173,6 @@ func (a *ExpertAgent) Provider() string { return a.cfg.Provider }
 
 // Model returns the configured LLM model name.
 func (a *ExpertAgent) Model() string { return a.cfg.Model }
-
-// SetClickHouseClient sets or updates the ClickHouse client.
-func (a *ExpertAgent) SetClickHouseClient(c *client.Client) {
-	a.chClient = c
-}
 
 // ChatResult holds the final response and events from a chat call.
 type ChatResult struct {
@@ -799,7 +794,7 @@ func (a *ExpertAgent) executeReadSkillSQL(args map[string]interface{}) (string, 
 }
 
 func (a *ExpertAgent) executeClickHouseQuery(args map[string]interface{}) (string, error) {
-	if a.chClient == nil {
+	if a.getClickHouseClient() == nil {
 		return "", fmt.Errorf("no ClickHouse connection available")
 	}
 
@@ -825,7 +820,7 @@ func (a *ExpertAgent) executeClickHouseQuery(args map[string]interface{}) (strin
 
 	log.Info().Str("query", query).Msg("Expert agent executing ClickHouse query")
 
-	rows, err := a.chClient.Query(query)
+	rows, err := a.getClickHouseClient().Query(query)
 	if err != nil {
 		return "", fmt.Errorf("execute query: %w", err)
 	}

@@ -15,6 +15,7 @@ import (
 	"charm.land/glamour/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/Slach/clickhouse-timeline/pkg/config"
+"github.com/Slach/clickhouse-timeline/pkg/client"
 	"github.com/Slach/clickhouse-timeline/pkg/expert"
 	"github.com/Slach/clickhouse-timeline/pkg/sqlfmt"
 	"github.com/rs/zerolog/log"
@@ -1122,9 +1123,8 @@ func (a *App) ShowExpert() tea.Cmd {
 	// Try to create agent immediately if we have config
 	cfg := a.cfg.Expert
 	cfg.ExpertDefaults()
-	chClient := a.clickHouse
-
-	agent, err := expert.NewExpertAgent(cfg, chClient)
+	
+	agent, err := expert.NewExpertAgent(cfg, func() *client.Client { return a.state.ClickHouse })
 	if err != nil {
 		log.Warn().Err(err).Msg("Failed to create expert agent")
 		viewer.agentErr = fmt.Errorf("failed to create LLM agent (provider=%q, model=%q): %w\n\nSupported providers: openai, anthropic, openrouter, groq, ollama, azure_openai, google, mistral, cohere, deepseek, bedrock, lambda, lmstudio, vllm, aliyun\n\nCheck expert section in ~/.clickhouse-timeline/clickhouse-timeline.yml and ensure API key env var is exported (use 'export VAR=value', not just 'VAR=value')", cfg.Provider, cfg.Model, err)

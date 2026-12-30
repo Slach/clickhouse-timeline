@@ -292,11 +292,6 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 			// Update ClickHouse client in any existing expert agent so
 			// run_clickhouse_query works after a :connect / :cluster.
-			if a.expertHandler != nil {
-				if ev, ok := a.expertHandler.(*expertViewer); ok && ev.agent != nil {
-					ev.agent.SetClickHouseClient(msg.Client)
-				}
-			}
 			a.SwitchToMainPage(fmt.Sprintf("Connected to %s:%d : version %s",
 				msg.Context.Host, msg.Context.Port, msg.Version))
 
