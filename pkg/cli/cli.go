@@ -161,7 +161,6 @@ func RunRootCommand(cliInstance *types.CLI, version string, cmd *cobra.Command, 
 	// Set default paths
 	home, homeErr := os.UserHomeDir()
 	if homeErr != nil {
-		fmt.Println(homeErr.Error())
 		log.Fatal().Stack().Err(homeErr).Msg("failed to get user home directory")
 	}
 	home = filepath.Join(home, ".clickhouse-timeline")
@@ -175,7 +174,6 @@ func RunRootCommand(cliInstance *types.CLI, version string, cmd *cobra.Command, 
 	if cliInstance.Pprof {
 		if err := pprof.Setup(cliInstance.PprofPath); err != nil {
 			log.Error().Msgf("Failed to setup profiling: %v", err)
-			fmt.Printf("Failed to setup profiling: %v\n", err)
 			os.Exit(1)
 		}
 		defer pprof.Stop(cliInstance.PprofPath)
@@ -184,13 +182,11 @@ func RunRootCommand(cliInstance *types.CLI, version string, cmd *cobra.Command, 
 	// Load config first (needed for logging level)
 	cfg, configErr := config.Load(cliInstance, home)
 	if configErr != nil {
-		fmt.Println(configErr.Error())
 		log.Fatal().Stack().Err(configErr).Send()
 	}
 
 	// Initialize logging with config
 	if initLogErr := logging.InitLogFile(cliInstance, cfg, version); initLogErr != nil {
-		fmt.Println(initLogErr.Error())
 		log.Fatal().Stack().Err(initLogErr).Msg("failed to initialize logger")
 	}
 

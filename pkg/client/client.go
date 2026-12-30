@@ -49,6 +49,7 @@ func (c *Client) connect() error {
 	// Enable TLS if secure is true or if certificates are provided
 	if c.config.Secure || (c.config.TLSCert != "" && c.config.TLSKey != "") || c.config.TLSCa != "" || c.config.TLSVerify {
 		tlsConfig = &tls.Config{
+			MinVersion:         tls.VersionTLS12,
 			InsecureSkipVerify: !c.config.TLSVerify,
 		}
 

@@ -1,12 +1,12 @@
 package main
 
 import (
-	"fmt"
 	"os"
 
 	"github.com/Slach/clickhouse-timeline/pkg/cli"
 	"github.com/Slach/clickhouse-timeline/pkg/logging"
 	"github.com/Slach/clickhouse-timeline/pkg/types"
+	"github.com/rs/zerolog/log"
 )
 
 var version = "dev"
@@ -17,7 +17,7 @@ func main() {
 	rootCmd := cli.NewRootCommand(cliInstance, version)
 
 	if err := rootCmd.Execute(); err != nil {
-		fmt.Println(err)
+		log.Err(err).Msg("command failed")
 		os.Exit(1)
 	}
 }

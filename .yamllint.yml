@@ -1,0 +1,7 @@
+extends: default
+
+rules:
+  # SHA-pinned actions and ${{ }} expressions exceed 80 chars by nature.
+  line-length: disable
+  # GitHub Actions workflows conventionally omit the document-start marker.
+  document-start: disable
